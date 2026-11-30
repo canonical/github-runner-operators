@@ -142,7 +142,7 @@ config:
         Optional Glance visibility used when the OpenStack provider looks up an image
         by name: public, private, shared, community, or all. When unset, the provider
         searches public images only, so a private image needs "private". It has no
-        effect when the image is an ID. Ignored when provider-type is lxd.
+        effect when the image is an ID. Must be unset when provider-type is lxd.
     min-idle-runner:
       type: int
       default: 0
