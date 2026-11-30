@@ -22,8 +22,10 @@ release. LXD 5.21 and earlier fail with
 
 ## What you'll need
 
-- A ``garm`` application deployed with PostgreSQL, and a ``garm-configurator``
-  application. See the {ref}`deployment tutorial <tutorial_garm>`.
+- A ``garm`` application deployed with PostgreSQL and a newly deployed,
+  unconfigured ``garm-configurator`` application. Use the
+  {ref}`deployment tutorial <tutorial_garm>` for GARM and PostgreSQL only;
+  do not reuse its OpenStack-configured configurator.
 - An LXD server running 6.7 or later, reachable over HTTPS from the Kubernetes
   cluster that runs GARM.
 - An existing LXD project and profile for the runners. The built-in ``default``
