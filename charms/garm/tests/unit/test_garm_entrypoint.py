@@ -13,6 +13,8 @@ import pytest
 
 import garm_entrypoint
 
+# tomllib is only in the standard library from Python 3.11, but the test matrix also
+# covers older interpreters, where the tomli backport provides the same API.
 try:
     import tomllib
 except ImportError:
@@ -249,16 +251,35 @@ def test_main_rewrites_config_and_execs(mock_execvp, monkeypatch, tmp_path):
     )
 
 
-def test_provider_unit_name_cannot_escape_config_directory():
-    """arrange: Provider data contains a path traversal unit name.
+@pytest.mark.parametrize(
+    "provider, match",
+    [
+        pytest.param(
+            {"unit_name": "../x"},
+            "Invalid provider unit name",
+            id="path-traversal-unit-name",
+        ),
+        pytest.param(
+            {"unit_name": "garm-configurator-0", "provider_type": "aws"},
+            "Invalid provider type",
+            id="unknown-provider-type",
+        ),
+        pytest.param(
+            {key: value for key, value in _LXD_PROVIDER.items() if key != "lxd_client_key"},
+            "lxd_client_key",
+            id="missing-lxd-field",
+        ),
+    ],
+)
+def test_invalid_provider_configuration_is_rejected(provider, match):
+    """arrange: A provider object the entrypoint cannot render.
 
     act: Build the provider configuration.
-    assert: The untrusted name is rejected before any file path is created.
+    assert: The offending name, type, or missing field is named before any config file path
+        is chosen.
     """
-    with pytest.raises(
-        garm_entrypoint.InvalidConfigurationError, match="Invalid provider unit name"
-    ):
-        garm_entrypoint._build_provider_files({"GARM_PROVIDERS_JSON": '[{"unit_name": "../x"}]'})
+    with pytest.raises(garm_entrypoint.InvalidConfigurationError, match=match):
+        garm_entrypoint._build_provider_files({"GARM_PROVIDERS_JSON": json.dumps([provider])})
 
 
 def test_toml_string_escaping():
@@ -280,18 +301,30 @@ def test_toml_string_escaping():
     assert 'username = "user\\"with\\\\quotes"' in config
 
 
-def test_build_lxd_provider_writes_config_and_certificate_files(monkeypatch, tmp_path):
-    """arrange: A configurator publishes an LXD provider with all three certificates.
+@pytest.mark.parametrize(
+    "server_certificate",
+    [
+        pytest.param("server-certificate", id="pinned-server-certificate"),
+        pytest.param("", id="system-trust-store"),
+    ],
+)
+def test_build_lxd_provider_writes_config_and_certificate_files(
+    monkeypatch, tmp_path, server_certificate
+):
+    """arrange: A configurator publishes an LXD provider, with or without a server certificate.
 
     act: Build the provider files.
     assert: The provider runs the LXD binary with a TOML config pointing at the written
-        certificate files and the default ubuntu image remote.
+        certificate files and the default ubuntu image remote. A server certificate is pinned
+        when supplied; otherwise no field or file is written, so the provider falls back to the
+        system trust store for a publicly signed certificate.
     """
     provider_dir = tmp_path / "provider"
     monkeypatch.setattr(garm_entrypoint, "GARM_PROVIDER_CONFIG_DIR", provider_dir)
+    provider = {**_LXD_PROVIDER, "lxd_server_certificate": server_certificate}
 
     entries, files = garm_entrypoint._build_provider_files(
-        {"GARM_PROVIDERS_JSON": json.dumps([_LXD_PROVIDER])}
+        {"GARM_PROVIDERS_JSON": json.dumps([provider])}
     )
 
     entry = entries[0]
@@ -308,7 +341,6 @@ def test_build_lxd_provider_writes_config_and_certificate_files(monkeypatch, tmp
     assert config["include_default_profile"] is False
     assert config["client_certificate"].endswith("provider-garm-configurator-0-client.crt")
     assert config["client_key"].endswith("provider-garm-configurator-0-client.key")
-    assert config["tls_server_certificate"].endswith("provider-garm-configurator-0-server.crt")
     assert config["image_remotes"] == {
         "ubuntu": {
             "addr": "https://cloud-images.ubuntu.com/releases",
@@ -321,30 +353,13 @@ def test_build_lxd_provider_writes_config_and_certificate_files(monkeypatch, tmp
         "client-certificate"
     )
     assert files[str(provider_dir / "provider-garm-configurator-0-client.key")] == "client-key"
-    assert files[str(provider_dir / "provider-garm-configurator-0-server.crt")] == (
-        "server-certificate"
-    )
-
-
-def test_build_lxd_provider_without_server_certificate_uses_system_trust(monkeypatch, tmp_path):
-    """arrange: An LXD provider omits the optional server certificate.
-
-    act: Build the provider files.
-    assert: No server certificate file or field is written, so the provider falls back to the
-        system trust store for a publicly signed certificate.
-    """
-    provider_dir = tmp_path / "provider"
-    monkeypatch.setattr(garm_entrypoint, "GARM_PROVIDER_CONFIG_DIR", provider_dir)
-    provider = {**_LXD_PROVIDER, "lxd_server_certificate": ""}
-
-    _, files = garm_entrypoint._build_provider_files(
-        {"GARM_PROVIDERS_JSON": json.dumps([provider])}
-    )
-
-    config_path = provider_dir / "provider-garm-configurator-0.toml"
-    config = tomllib.loads(files[str(config_path)])
-    assert "tls_server_certificate" not in config
-    assert str(provider_dir / "provider-garm-configurator-0-server.crt") not in files
+    server_certificate_path = str(provider_dir / "provider-garm-configurator-0-server.crt")
+    if server_certificate:
+        assert config["tls_server_certificate"] == server_certificate_path
+        assert files[server_certificate_path] == server_certificate
+    else:
+        assert "tls_server_certificate" not in config
+        assert server_certificate_path not in files
 
 
 def test_main_removes_stale_provider_certificate_files(monkeypatch, tmp_path):
@@ -384,29 +399,3 @@ def test_main_removes_stale_provider_certificate_files(monkeypatch, tmp_path):
         "client-certificate"
     )
     assert (provider_dir / "provider-garm-configurator-0-client.key").read_text() == "client-key"
-
-
-def test_unknown_provider_type_is_rejected():
-    """arrange: A provider names a provider type GARM cannot run.
-
-    act: Build the provider configuration.
-    assert: The unknown type is rejected before any config file path is chosen.
-    """
-    provider = {"unit_name": "garm-configurator-0", "provider_type": "aws"}
-
-    with pytest.raises(garm_entrypoint.InvalidConfigurationError, match="Invalid provider type"):
-        garm_entrypoint._build_provider_files({"GARM_PROVIDERS_JSON": json.dumps([provider])})
-
-
-def test_lxd_provider_missing_required_field_is_rejected():
-    """arrange: An LXD provider omits its client key.
-
-    act: Build the provider configuration.
-    assert: The missing LXD-specific field is named, rather than the OpenStack fields the
-        provider does not use.
-    """
-    provider = {**_LXD_PROVIDER}
-    del provider["lxd_client_key"]
-
-    with pytest.raises(garm_entrypoint.InvalidConfigurationError, match="lxd_client_key"):
-        garm_entrypoint._build_provider_files({"GARM_PROVIDERS_JSON": json.dumps([provider])})

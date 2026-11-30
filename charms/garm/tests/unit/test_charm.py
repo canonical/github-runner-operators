@@ -47,7 +47,9 @@ from charm import (
 from charm_state import (
     DEBUG_SSH_INTEGRATION_NAME,
     GARM_CONFIGURATOR_RELATION_NAME,
+    PROVIDER_TYPE_LXD,
     RUNNER_TOOLS_METADATA_URL_CONFIG_NAME,
+    ProviderConfig,
 )
 from garm_api import GarmApiError, GarmConnectionError
 from github_reconciler import (
@@ -345,6 +347,34 @@ def _provider_config(unit_name: str) -> dict[str, str]:
     }
 
 
+def _openstack_provider(
+    unit_name: str = "garm-configurator-0", password: str = "pass"
+) -> ProviderConfig:
+    """Return an OpenStack provider config, as the charm holds it in memory."""
+    return ProviderConfig(
+        unit_name=unit_name,
+        auth_url=_PROVIDER_VALUES["openstack_auth_url"],
+        username=_PROVIDER_VALUES["openstack_username"],
+        password=password,
+        project_name=_PROVIDER_VALUES["openstack_project_name"],
+        user_domain_name=_PROVIDER_VALUES["openstack_user_domain_name"],
+        project_domain_name=_PROVIDER_VALUES["openstack_project_domain_name"],
+        region_name=_PROVIDER_VALUES["openstack_region_name"],
+        network=_PROVIDER_VALUES["openstack_network"],
+    )
+
+
+def _lxd_provider(unit_name: str = "garm-configurator-0") -> ProviderConfig:
+    """Return an LXD provider config, as the charm holds it in memory."""
+    return ProviderConfig(
+        unit_name=unit_name,
+        provider_type=PROVIDER_TYPE_LXD,
+        lxd_api_url="https://lxd.example.com:8443",
+        lxd_client_certificate="client-certificate",
+        lxd_client_key="client-key",
+    )
+
+
 def _configurator_relation(app_name: str) -> Relation:
     """Return a configurator relation publishing one provider and one scaleset."""
     return Relation(
@@ -380,6 +410,15 @@ def _recorded_provider_names(state: State) -> list[str]:
     secret = next(secret for secret in state.secrets if secret.label == GARM_PROVIDERS_LABEL)
     return [
         config["unit_name"]
+        for config in json.loads(secret.latest_content[GARM_PROVIDERS_SECRET_KEY])
+    ]
+
+
+def _recorded_provider_types(state: State) -> list[str]:
+    """Return the provider types the ``garm-providers`` record holds, latest revision."""
+    secret = next(secret for secret in state.secrets if secret.label == GARM_PROVIDERS_LABEL)
+    return [
+        config.get("provider_type", "openstack")
         for config in json.loads(secret.latest_content[GARM_PROVIDERS_SECRET_KEY])
     ]
 
@@ -546,29 +585,42 @@ def test_workload_is_configured_from_relation_data(ctx: Context, garm_api: _Garm
     assert out.unit_status == ops.ActiveStatus()
 
 
-def test_lxd_provider_is_configured_from_relation_data(ctx: Context, garm_api: _GarmApiMocks):
+@pytest.mark.parametrize(
+    "server_certificate, expected_server_certificate",
+    [
+        pytest.param("server-certificate", "server-certificate", id="pinned-server-certificate"),
+        pytest.param(None, "", id="system-trust-store"),
+    ],
+)
+def test_lxd_provider_is_configured_from_relation_data(
+    ctx: Context, garm_api: _GarmApiMocks, server_certificate, expected_server_certificate
+):
     """
     arrange: A configurator unit publishing an LXD provider whose certificate secrets are
-        readable.
+        readable, with or without an optional server certificate.
     act: Run update-status.
     assert: The workload receives the LXD provider with the certificate contents resolved,
-        so the entrypoint can render the provider config and certificate files.
+        so the entrypoint can render the provider config and certificate files. An absent
+        server certificate is published empty, so the entrypoint uses the system trust store
+        instead of refusing the provider.
     """
     certificate = Secret(tracked_content={"value": "client-certificate"})
     key = Secret(tracked_content={"value": "client-key"})
-    server_certificate = Secret(tracked_content={"value": "server-certificate"})
+    server_certificate_secret = (
+        Secret(tracked_content={"value": server_certificate}) if server_certificate else None
+    )
     unit_data = {
-        **_lxd_provider_unit_data(certificate, key, server_certificate),
+        **_lxd_provider_unit_data(certificate, key, server_certificate_secret),
         **_SCALESET_UNIT_DATA,
         "image_id": "ubuntu:24.04",
     }
+    secrets = [certificate, key]
+    if server_certificate_secret is not None:
+        secrets.append(server_certificate_secret)
 
     out = ctx.run(
         ctx.on.update_status(),
-        _state(
-            configurator_units_data={0: unit_data},
-            secrets=[certificate, key, server_certificate],
-        ),
+        _state(configurator_units_data={0: unit_data}, secrets=secrets),
     )
 
     (provider,) = json.loads(_service_environment(out)["GARM_PROVIDERS_JSON"])
@@ -578,34 +630,58 @@ def test_lxd_provider_is_configured_from_relation_data(ctx: Context, garm_api: _
     assert provider["lxd_secure_boot"] is True
     assert provider["lxd_client_certificate"] == "client-certificate"
     assert provider["lxd_client_key"] == "client-key"
-    assert provider["lxd_server_certificate"] == "server-certificate"
+    assert provider["lxd_server_certificate"] == expected_server_certificate
     assert "auth_url" not in provider
 
 
-def test_lxd_provider_without_server_certificate_is_configured(
-    ctx: Context, garm_api: _GarmApiMocks
+@pytest.mark.parametrize(
+    "unreadable_secret, expected_log",
+    [
+        pytest.param(
+            "client",
+            "client certificate or key secret is not readable",
+            id="unreadable-client-secret",
+        ),
+        pytest.param(
+            "server",
+            "server certificate secret is not readable",
+            id="unreadable-server-certificate",
+        ),
+    ],
+)
+def test_lxd_provider_with_unreadable_secret_is_skipped(
+    ctx: Context,
+    garm_api: _GarmApiMocks,
+    caplog: pytest.LogCaptureFixture,
+    unreadable_secret: str,
+    expected_log: str,
 ):
     """
-    arrange: A configurator unit publishing an LXD provider with no server certificate.
+    arrange: An LXD provider whose client or optional server certificate secret is not
+        readable yet.
     act: Run update-status.
-    assert: The provider is published with an empty server certificate, so the entrypoint
-        falls back to the system trust store instead of refusing the provider.
+    assert: The provider is skipped with a warning naming the unreadable secret, so a
+        secret-grant race is retried on the next relation-changed event rather than the
+        provider being published with missing credentials or falling back to the system trust
+        store when certificate pinning was requested.
     """
     certificate = Secret(tracked_content={"value": "client-certificate"})
     key = Secret(tracked_content={"value": "client-key"})
+    server_certificate = Secret(tracked_content={"value": "server-certificate"})
     unit_data = {
-        **_lxd_provider_unit_data(certificate, key),
+        **_lxd_provider_unit_data(certificate, key, server_certificate),
         **_SCALESET_UNIT_DATA,
-        "image_id": "ubuntu:24.04",
     }
+    # Omitting the secrets from the state is how this simulates a grant that has not landed.
+    secrets = [] if unreadable_secret == "client" else [certificate, key]
 
     out = ctx.run(
         ctx.on.update_status(),
-        _state(configurator_units_data={0: unit_data}, secrets=[certificate, key]),
+        _state(configurator_units_data={0: unit_data}, secrets=secrets),
     )
 
-    (provider,) = json.loads(_service_environment(out)["GARM_PROVIDERS_JSON"])
-    assert provider["lxd_server_certificate"] == ""
+    assert json.loads(_service_environment(out)["GARM_PROVIDERS_JSON"]) == []
+    assert expected_log in caplog.text
 
 
 def test_lxd_provider_creates_a_scaleset_with_the_lxd_image(ctx: Context, garm_api: _GarmApiMocks):
@@ -634,54 +710,6 @@ def test_lxd_provider_creates_a_scaleset_with_the_lxd_image(ctx: Context, garm_a
     assert spec.provider_name == "garm-configurator-0"
     assert spec.image == "ubuntu:24.04"
     assert spec.labels == ["lxd", "ubuntu"]
-
-
-def test_lxd_provider_with_unreadable_client_secret_is_skipped(
-    ctx: Context, garm_api: _GarmApiMocks, caplog: pytest.LogCaptureFixture
-):
-    """
-    arrange: An LXD provider whose certificate secrets are not readable yet.
-    act: Run update-status.
-    assert: The provider is skipped with a warning, so a secret-grant race is retried on the
-        next relation-changed event.
-    """
-    certificate = Secret(tracked_content={"value": "client-certificate"})
-    key = Secret(tracked_content={"value": "client-key"})
-    unit_data = {
-        **_lxd_provider_unit_data(certificate, key),
-        **_SCALESET_UNIT_DATA,
-    }
-
-    out = ctx.run(ctx.on.update_status(), _state(configurator_units_data={0: unit_data}))
-
-    assert json.loads(_service_environment(out)["GARM_PROVIDERS_JSON"]) == []
-    assert "client certificate or key secret is not readable" in caplog.text
-
-
-def test_lxd_provider_with_unreadable_server_certificate_is_skipped(
-    ctx: Context, garm_api: _GarmApiMocks, caplog: pytest.LogCaptureFixture
-):
-    """
-    arrange: An LXD provider whose optional server certificate is referenced but unreadable.
-    act: Run update-status.
-    assert: The provider is skipped rather than falling back to the system trust store, which
-        would defeat certificate pinning for a self-signed server.
-    """
-    certificate = Secret(tracked_content={"value": "client-certificate"})
-    key = Secret(tracked_content={"value": "client-key"})
-    server_certificate = Secret(tracked_content={"value": "server-certificate"})
-    unit_data = {
-        **_lxd_provider_unit_data(certificate, key, server_certificate),
-        **_SCALESET_UNIT_DATA,
-    }
-
-    out = ctx.run(
-        ctx.on.update_status(),
-        _state(configurator_units_data={0: unit_data}, secrets=[certificate, key]),
-    )
-
-    assert json.loads(_service_environment(out)["GARM_PROVIDERS_JSON"]) == []
-    assert "server certificate secret is not readable" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -1401,6 +1429,119 @@ def test_related_configurator_credentials_replace_the_recorded_ones(
 
     providers = json.loads(_service_environment(out)["GARM_PROVIDERS_JSON"])
     assert providers[0]["password"] == _PROVIDER_VALUES["openstack_password"]
+
+
+def test_provider_type_change_drains_the_old_backend_before_switching(
+    ctx: Context, garm_api: _GarmApiMocks, caplog: pytest.LogCaptureFixture
+):
+    """
+    arrange: A configurator that previously published OpenStack now publishes LXD under the
+        same provider name, while GARM still holds the scaleset the OpenStack backend created.
+    act: Reconcile with that scaleset live, then once GARM no longer holds it, then once more.
+    assert: The old backend stays published and the scaleset is not recreated until the old
+        backend has retired it; only then is the new backend recorded, and the following hook
+        publishes it and recreates the scaleset. Switching the backend first would send the
+        old scaleset's teardown to LXD and orphan the OpenStack VM.
+    """
+    certificate = Secret(tracked_content={"value": "client-certificate"})
+    key = Secret(tracked_content={"value": "client-key"})
+    unit_data = {
+        **_lxd_provider_unit_data(certificate, key),
+        **_SCALESET_UNIT_DATA,
+        "image_id": "ubuntu:24.04",
+    }
+    state = _state(
+        configurator_units_data={0: unit_data},
+        secrets=[certificate, key],
+        recorded_providers=[_provider_config("garm-configurator-0")],
+    )
+    garm_api.scaleset.return_value.reconcile.return_value = (
+        [],
+        [_held_scaleset("garm-configurator-0")],
+    )
+
+    with caplog.at_level(logging.INFO):
+        draining = ctx.run(ctx.on.update_status(), state)
+
+    (old_provider,) = json.loads(_service_environment(draining)["GARM_PROVIDERS_JSON"])
+    assert old_provider["provider_type"] == "openstack"
+    assert old_provider["password"] == _PROVIDER_VALUES["openstack_password"]
+    assert garm_api.scaleset.return_value.reconcile.call_args.args[0] == []
+    assert "Deferring scaleset my-scaleset" in caplog.text
+    assert _recorded_provider_types(draining) == ["openstack"]
+
+    garm_api.scaleset.return_value.reconcile.return_value = ([], [])
+
+    with caplog.at_level(logging.INFO):
+        settled = ctx.run(ctx.on.update_status(), draining)
+
+    (still_old,) = json.loads(_service_environment(settled)["GARM_PROVIDERS_JSON"])
+    assert still_old["provider_type"] == "openstack"
+    assert _recorded_provider_types(settled) == ["lxd"]
+    assert "Provider type change converged" in caplog.text
+
+    garm_api.scaleset.return_value.reconcile.reset_mock()
+    switched = ctx.run(ctx.on.update_status(), settled)
+
+    (new_provider,) = json.loads(_service_environment(switched)["GARM_PROVIDERS_JSON"])
+    assert new_provider["provider_type"] == "lxd"
+    assert new_provider["lxd_api_url"] == "https://lxd.example.com:8443"
+    (spec,) = garm_api.scaleset.return_value.reconcile.call_args.args[0]
+    assert spec.provider_name == "garm-configurator-0"
+    assert spec.image == "ubuntu:24.04"
+
+
+def test_provider_type_transitions_only_match_a_provider_both_recorded_and_related():
+    """
+    arrange: A recorded OpenStack provider, related again as LXD, and a provider that is not
+        recorded at all.
+    act: Compute the provider-type transitions.
+    assert: Only the provider whose type actually changed is a transition, so a fresh provider
+        or a same-type rotation keeps the ordinary relation-wins path.
+    """
+    old = _openstack_provider()
+    new = _lxd_provider()
+
+    assert GarmCharm._provider_type_transitions([new], {old.unit_name: old}) == {old.unit_name}
+    assert GarmCharm._provider_type_transitions([new], {}) == set()
+    assert GarmCharm._provider_type_transitions([old], {old.unit_name: old}) == set()
+
+
+def test_published_providers_keeps_the_recorded_backend_during_a_transition():
+    """
+    arrange: A recorded OpenStack provider and a related LXD provider under the same name,
+        both with and without the type change being flagged.
+    act: Compute the published provider set.
+    assert: A transition keeps the recorded backend, while an ordinary update lets the
+        relation win so a rotated password still reaches GARM.
+    """
+    old = _openstack_provider(password="old-password")
+    new = _lxd_provider()
+
+    (kept,) = GarmCharm._published_providers([new], {old.unit_name: old}, {old.unit_name})
+    (rotated,) = GarmCharm._published_providers([new], {old.unit_name: old}, set())
+
+    assert kept is old
+    assert rotated is new
+
+
+def test_settle_provider_transitions_waits_for_the_old_scalesets():
+    """
+    arrange: A provider changing from OpenStack to LXD, with a live scaleset still naming it,
+        with none naming it, and with the live scalesets unknown.
+    act: Settle the transitions for each case.
+    assert: The old backend is kept while the scaleset is live or its state is unknown, and
+        the new backend is recorded only once GARM holds no scaleset that names it.
+    """
+    old = _openstack_provider()
+    new = _lxd_provider()
+    transitioning = {old.unit_name}
+
+    assert GarmCharm._settle_provider_transitions(
+        [old], [new], transitioning, [_held_scaleset(old.unit_name)]
+    ) == [old]
+    assert GarmCharm._settle_provider_transitions([old], [new], transitioning, []) == [new]
+    assert GarmCharm._settle_provider_transitions([old], [new], transitioning, None) == [old]
 
 
 def test_incomplete_related_provider_blocks_the_update(ctx: Context, garm_api: _GarmApiMocks):
