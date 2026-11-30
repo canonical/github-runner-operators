@@ -98,7 +98,7 @@ config:
       description: |
         OpenStack security group name or ID to attach to runner instances. When
         unset, the provider attaches the project's default security group.
-        Ignored when provider-type is lxd.
+        Must be unset when provider-type is lxd; the LXD provider rejects it.
     github-app-id:
       type: int
       description: |
