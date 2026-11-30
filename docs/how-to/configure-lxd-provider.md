@@ -20,6 +20,13 @@ release. LXD 5.21 and earlier fail with
 ``"boot.mode" isn't supported for "virtual-machine"``.
 ```
 
+```{note}
+RISC-V runners are not supported in this revision. The virtual machine support
+this guide relies on requires LXD 6.7, and RISC-V currently has only LXD 5 as a
+stable release. Supporting RISC-V also needs runner images built and published
+to an LXD image remote, which the charm does not do.
+```
+
 ## What you'll need
 
 - A ``garm`` application deployed with PostgreSQL and a newly deployed,
@@ -59,14 +66,18 @@ lxc profile copy default garm-runner --project default
 
 ## Generate and trust a client certificate
 
-Generate a client certificate and key for GARM:
+Generate an ECDSA client certificate and key for GARM:
 
 ```bash
-openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -sha256 -days 3650 -nodes \
   -keyout client.key -out client.crt \
   -subj "/CN=garm-configurator" \
   -addext "extendedKeyUsage=clientAuth"
 ```
+
+LXD uses Go's TLS stack, so it accepts ECDSA as well as RSA client
+certificates. ECDSA keys are smaller and are a good default.
 
 Add the certificate to the LXD trust store:
 

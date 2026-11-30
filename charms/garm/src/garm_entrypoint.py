@@ -402,7 +402,7 @@ def main() -> None:
         env = _read_env_vars()
         logger.info("Starting GARM configuration preparation: env_keys=%s", sorted(env))
         config = render_garm_config(env)
-        _, provider_files = _build_provider_files(env)
+        entries, provider_files = _build_provider_files(env)
         write_config(config)
         GARM_PROVIDER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         expected_paths = set(provider_files)
@@ -422,7 +422,7 @@ def main() -> None:
         _scrub_sensitive_env_vars()
         logger.info(
             "Prepared GARM configuration: provider_count=%d config_path=%s",
-            len(_parse_providers(env)),
+            len(entries),
             GARM_CONFIG_PATH,
         )
         logger.info(

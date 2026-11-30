@@ -41,6 +41,8 @@ from charm import (
     GARM_PROVIDERS_SECRET_KEY,
     GARM_SECRETS_LABEL,
     GarmCharm,
+    ProviderRecordError,
+    _parse_provider_record,
 )
 from charm_state import (
     DEBUG_SSH_INTEGRATION_NAME,
@@ -1532,6 +1534,19 @@ def test_unrebuildable_provider_is_reported(
 
     assert "no longer published and cannot be rebuilt" in caplog.text
     assert "vanished-configurator-0" in caplog.text
+
+
+def test_unknown_provider_type_is_named():
+    """
+    arrange: A recorded provider names a provider type the charm does not know.
+    act: Parse the record.
+    assert: The error names the offending type, so a hand-edited or stale record is easy to
+        debug without inspecting the raw secret.
+    """
+    record = json.dumps([{"unit_name": "garm-configurator-0", "provider_type": "bogus"}])
+
+    with pytest.raises(ProviderRecordError, match="unknown provider type: 'bogus'"):
+        _parse_provider_record(record, "the GARM provider record")
 
 
 def test_unreadable_record_fails_the_hook(ctx: Context, garm_api: _GarmApiMocks):

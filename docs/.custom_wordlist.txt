@@ -91,6 +91,7 @@ toml
 txt
 ulwazi
 uncomment(ing)?
+[Uu]nconfigured
 URI(s)?
 URL
 utils

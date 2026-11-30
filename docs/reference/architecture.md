@@ -32,8 +32,13 @@ The diagram above contains the following components:
 - GARM charm: Operates a [GitHub Actions Runner Manager (GARM)](https://github.com/cloudbase/garm) instance which manages GitHub Scalesets. The Scaleset is a GitHub feature for managing a set of Self-hosted runners.
 - GARM configurator charm: Provides configuration of a single GitHub scaleset to the GARM charm. Multiple GARM configurator charms can be integrated to a single GARM charm.
 - PostgreSQL charm: Provides a PostgreSQL database for the GARM charm to store its state.
-- OpenStack: A substrate where the runner VMs are spawned.
-- LXD: An alternative substrate where the runner VMs are spawned. LXD runners require LXD 6.7 or later.
+- OpenStack: A substrate where the runner VMs are spawned. Choose OpenStack when
+  you already run an OpenStack cloud and want runners in its tenant networks and
+  images. See [OpenStack](https://www.openstack.org/).
+- LXD: An alternative substrate where the runner VMs are spawned. Choose LXD
+  for a single host or a clustered [MicroCloud](https://canonical.com/microcloud)
+  deployment. See [LXD](https://canonical.com/lxd). LXD runners require LXD 6.7
+  or later.
 - OpenTelemetry Collector charm: Scapes the metrics from the GARM charm and sends them to COS.
 
 ## Ingress

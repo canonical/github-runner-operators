@@ -180,7 +180,8 @@ def _parse_provider_record(published: str, source: str) -> list[ProviderConfig]:
         required = PROVIDER_REQUIRED_FIELDS.get(provider_type)
         if required is None:
             raise ProviderRecordError(
-                f"{source} holds provider {config['unit_name']} with an unknown provider type"
+                f"{source} holds provider {config['unit_name']} with an unknown provider type:"
+                f" {provider_type!r}"
             )
         missing = [field for field in required if not config.get(field)]
         if missing:
