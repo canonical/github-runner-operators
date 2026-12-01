@@ -4,7 +4,7 @@ myst:
     "description lang=en": "How to configure the GARM configurator to use the LXD provider with virtual machine runners."
 ---
 
-(how_to_configure_lxd_provider)=
+(how_to_configure_LXD_provider)=
 
 # How to configure the LXD provider
 
