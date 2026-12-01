@@ -70,7 +70,6 @@ import (
 	"go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/exporters/stdout/stdoutlog"
 	"go.opentelemetry.io/otel/log"
-	logglobal "go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/log/noop"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
@@ -381,7 +380,7 @@ func Start(ctx context.Context, service, version string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create logger provider: %w", err)
 	}
-	logglobal.SetLoggerProvider(lp)
+	otel.SetLoggerProvider(lp)
 	cleanups.push("logger provider", lpShutdown)
 	logger = NewLogger("github.com/canonical/mayfly/internal/telemetry")
 
