@@ -71,6 +71,7 @@ SCons
 sequenceDiagram
 SIEM
 Sigma
+simplestreams
 sitemapindex
 Sphinx
 Spread
@@ -90,6 +91,7 @@ toml
 txt
 ulwazi
 uncomment(ing)?
+[Uu]nconfigured
 URI(s)?
 URL
 utils

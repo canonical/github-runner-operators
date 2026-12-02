@@ -23,7 +23,7 @@ from charm_state import (
     _get_desired_entities,
     _get_ssh_debug_connections,
 )
-from garm_entrypoint import PROVIDER_REQUIRED_FIELDS
+from garm_entrypoint import PROVIDER_REQUIRED_FIELDS, PROVIDER_TYPE_LXD, PROVIDER_TYPE_OPENSTACK
 
 _COMPLETE = {
     "host": "10.0.0.1",
@@ -378,28 +378,38 @@ def test_runner_config_from_databag_drops_malformed_port_and_address_tokens():
     assert config.aproxy_exclude_addresses == "10.0.0.0/8,10.0.0.0-10.141.167.255"
 
 
-def test_runner_config_from_databag_strips_newlines_from_otel_endpoint():
+@pytest.mark.parametrize(
+    "key, value, expected",
+    [
+        pytest.param(
+            "otel_collector_endpoint",
+            "http://o.test:4318\nMALICIOUS=1",
+            "http://o.test:4318MALICIOUS=1",
+            id="otel-collector-endpoint",
+        ),
+        pytest.param(
+            "dockerhub_mirror",
+            "https://m.test\nMALICIOUS=1",
+            "https://m.testMALICIOUS=1",
+            id="dockerhub-mirror",
+        ),
+        pytest.param(
+            "runner_http_proxy",
+            "http://proxy.test:3128\nMALICIOUS=1",
+            "http://proxy.test:3128MALICIOUS=1",
+            id="runner-http-proxy",
+        ),
+    ],
+)
+def test_runner_config_from_databag_strips_newlines_from_single_line_fields(key, value, expected):
     """
-    arrange: A databag whose OTEL endpoint contains a newline and extra assignment text.
+    arrange: A databag whose single-line field contains a newline and extra assignment text.
     act: Build a RunnerConfig from the databag.
-    assert: The endpoint is flattened into a single line, preventing env-file line injection.
+    assert: The value is flattened, preventing env-file line injection.
     """
-    config = RunnerConfig.from_databag(
-        {"otel_collector_endpoint": "http://o.test:4318\nMALICIOUS=1"}
-    )
+    config = RunnerConfig.from_databag({key: value})
 
-    assert config.otel_collector_endpoint == "http://o.test:4318MALICIOUS=1"
-
-
-def test_runner_config_from_databag_strips_newlines_from_dockerhub_mirror():
-    """
-    arrange: A databag whose Docker mirror URL contains a newline and extra assignment text.
-    act: Build a RunnerConfig from the databag.
-    assert: The mirror value is flattened, preventing env-file line injection.
-    """
-    config = RunnerConfig.from_databag({"dockerhub_mirror": "https://m.test\nMALICIOUS=1"})
-
-    assert config.dockerhub_mirror == "https://m.testMALICIOUS=1"
+    assert getattr(config, key) == expected
 
 
 def test_runner_config_from_databag_preserves_multiline_pre_job_script():
@@ -413,25 +423,56 @@ def test_runner_config_from_databag_preserves_multiline_pre_job_script():
     assert config.pre_job_script == "echo one\necho two"
 
 
-def test_provider_config_wire_form_matches_the_entrypoint_contract():
+@pytest.mark.parametrize(
+    "config, expected_fields, unexpected_field",
+    [
+        pytest.param(
+            ProviderConfig(
+                unit_name="garm-configurator-0",
+                auth_url="https://ks.example.com:5000/v3",
+                username="admin",
+                password="pass",
+                project_name="proj",
+                user_domain_name="Default",
+                project_domain_name="Default",
+                region_name="RegionOne",
+                network="net1",
+            ),
+            {*PROVIDER_REQUIRED_FIELDS[PROVIDER_TYPE_OPENSTACK], "provider_type"},
+            "lxd_api_url",
+            id="openstack",
+        ),
+        pytest.param(
+            ProviderConfig(
+                unit_name="garm-configurator-0",
+                provider_type=PROVIDER_TYPE_LXD,
+                lxd_api_url="https://lxd.example.com:8443",
+                lxd_client_certificate="client-certificate",
+                lxd_client_key="client-key",
+            ),
+            {
+                *PROVIDER_REQUIRED_FIELDS[PROVIDER_TYPE_LXD],
+                "provider_type",
+                "lxd_project_name",
+                "lxd_secure_boot",
+                "lxd_server_certificate",
+            },
+            "auth_url",
+            id="lxd",
+        ),
+    ],
+)
+def test_provider_config_wire_form_matches_the_entrypoint_contract(
+    config, expected_fields, unexpected_field
+):
     """
-    arrange: A provider config for one configurator unit.
+    arrange: A provider config for one configurator unit, of either backend type.
     act: Take its published form.
-    assert: It carries exactly the fields the workload entrypoint requires — the dataclass and
-        the entrypoint's tuple are the same contract expressed twice, so this catches drift in
+    assert: It carries exactly the fields the workload entrypoint requires, plus the provider
+        type that selects them, and none of the other backend's fields — the dataclass and the
+        entrypoint's tuples are the same contract expressed twice, so this catches drift in
         either direction before a workload is started with a config it cannot read.
     """
-    config = ProviderConfig(
-        unit_name="garm-configurator-0",
-        auth_url="https://ks.example.com:5000/v3",
-        username="admin",
-        password="pass",
-        project_name="proj",
-        user_domain_name="Default",
-        project_domain_name="Default",
-        region_name="RegionOne",
-        network="net1",
-    )
-
-    assert set(config.as_dict()) == set(PROVIDER_REQUIRED_FIELDS)
+    assert set(config.as_dict()) == expected_fields
     assert config.as_dict()["unit_name"] == "garm-configurator-0"
+    assert unexpected_field not in config.as_dict()
