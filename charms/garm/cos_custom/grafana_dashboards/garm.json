@@ -18,13 +18,13 @@
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
-  "id": 1087,
+  "id": null,
   "links": [],
   "panels": [
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "PE6731821AF182E02"
+        "uid": "${prometheusds}"
       },
       "fieldConfig": {
         "defaults": {
@@ -109,11 +109,11 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "PE6731821AF182E02"
+            "uid": "${prometheusds}"
           },
           "disableTextWrap": false,
           "editorMode": "code",
-          "expr": "sum by (runner_status) (garm_runner_status)",
+          "expr": "sum by (runner_status) (garm_runner_status{juju_application=~\"$juju_application\",juju_model=~\"$juju_model\",juju_model_uuid=~\"$juju_model_uuid\",juju_unit=~\"$juju_unit\"})",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
@@ -129,7 +129,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "PE6731821AF182E02"
+        "uid": "${prometheusds}"
       },
       "fieldConfig": {
         "defaults": {
@@ -214,11 +214,11 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "PE6731821AF182E02"
+            "uid": "${prometheusds}"
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "sum by(status) (garm_job_scaleset_status)",
+          "expr": "sum by(status) (garm_job_scaleset_status{juju_application=~\"$juju_application\",juju_model=~\"$juju_model\",juju_model_uuid=~\"$juju_model_uuid\",juju_unit=~\"$juju_unit\"})",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
@@ -234,7 +234,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "PE6731821AF182E02"
+        "uid": "${prometheusds}"
       },
       "fieldConfig": {
         "defaults": {
@@ -319,11 +319,11 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "PE6731821AF182E02"
+            "uid": "${prometheusds}"
           },
           "disableTextWrap": false,
           "editorMode": "code",
-          "expr": "sum by (provider) (garm_runner_status{runner_status=\"active\"})",
+          "expr": "sum by (provider) (garm_runner_status{runner_status=\"active\",juju_application=~\"$juju_application\",juju_model=~\"$juju_model\",juju_model_uuid=~\"$juju_model_uuid\",juju_unit=~\"$juju_unit\"})",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
@@ -339,7 +339,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "PE6731821AF182E02"
+        "uid": "${prometheusds}"
       },
       "fieldConfig": {
         "defaults": {
@@ -425,11 +425,11 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "PE6731821AF182E02"
+            "uid": "${prometheusds}"
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "sum by(provider) (rate(garm_runner_operations_total{operation=\"CreateInstance\"}[$__rate_interval])) * 60",
+          "expr": "sum by(provider) (rate(garm_runner_operations_total{operation=\"CreateInstance\",juju_application=~\"$juju_application\",juju_model=~\"$juju_model\",juju_model_uuid=~\"$juju_model_uuid\",juju_unit=~\"$juju_unit\"}[$__rate_interval])) * 60",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
@@ -445,7 +445,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "PE6731821AF182E02"
+        "uid": "${prometheusds}"
       },
       "fieldConfig": {
         "defaults": {
@@ -531,11 +531,11 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "PE6731821AF182E02"
+            "uid": "${prometheusds}"
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "sum by(provider) (rate(garm_runner_errors_total[$__rate_interval])) * 60",
+          "expr": "sum by(provider) (rate(garm_runner_errors_total{juju_application=~\"$juju_application\",juju_model=~\"$juju_model\",juju_model_uuid=~\"$juju_model_uuid\",juju_unit=~\"$juju_unit\"}[$__rate_interval])) * 60",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
@@ -551,7 +551,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "PE6731821AF182E02"
+        "uid": "${prometheusds}"
       },
       "fieldConfig": {
         "defaults": {
@@ -635,11 +635,11 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "PE6731821AF182E02"
+            "uid": "${prometheusds}"
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "sum by(operation) (rate(garm_github_errors_total[$__rate_interval])) * 60",
+          "expr": "sum by(operation) (rate(garm_github_errors_total{juju_application=~\"$juju_application\",juju_model=~\"$juju_model\",juju_model_uuid=~\"$juju_model_uuid\",juju_unit=~\"$juju_unit\"}[$__rate_interval])) * 60",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
@@ -667,6 +667,5 @@
   "timepicker": {},
   "timezone": "browser",
   "title": "GARM dashboard",
-  "uid": "568d76fc-c14c-498e-8053-0924acd4d8e3",
-  "version": 27
+  "version": 1
 }
