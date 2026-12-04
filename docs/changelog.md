@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-04
+
+- `garm`: rename the `runner-tools-metadata-url` option to `runner-releases-url`. The default and behavior are unchanged. **Breaking change:** a deployment that set `runner-tools-metadata-url` must set `runner-releases-url` instead, or GARM goes back to the default releases.
+
 ## 2026-12-02
 
 - `garm`: ship a GARM Grafana dashboard through the `grafana-dashboard` relation. It shows runner status, job status, active and new instances per provider, and runner and GitHub error rates, filtered by the Juju model, application and unit.

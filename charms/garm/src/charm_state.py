@@ -35,7 +35,7 @@ _PORT_TOKEN_RE = re.compile(r"^\d{1,5}(-\d{1,5})?$")
 
 DEBUG_SSH_INTEGRATION_NAME: typing.Final[str] = "debug-ssh"
 GARM_CONFIGURATOR_RELATION_NAME: typing.Final[str] = "garm-configurator"
-RUNNER_TOOLS_METADATA_URL_CONFIG_NAME: typing.Final[str] = "runner-tools-metadata-url"
+RUNNER_RELEASES_URL_CONFIG_NAME: typing.Final[str] = "runner-releases-url"
 
 
 class BlockedError(Exception):
@@ -361,7 +361,7 @@ class CharmState:
         desired_entities: GARM org/repo entities derived from the garm-configurator relation.
         configurator_data: The aggregated garm-configurator relation data.
         configurator_related: Whether a garm-configurator relation is present.
-        runner_tools_metadata_url: Releases URL GARM takes runner binaries from on top of
+        runner_releases_url: Releases URL GARM takes runner binaries from on top of
             GitHub's own, or empty for GitHub's only.
     """
 
@@ -369,7 +369,7 @@ class CharmState:
     desired_entities: list[EntitySpec]
     configurator_data: ConfiguratorData
     configurator_related: bool
-    runner_tools_metadata_url: str
+    runner_releases_url: str
 
     @classmethod
     def from_charm(
@@ -387,7 +387,7 @@ class CharmState:
             Current CharmState.
 
         Raises:
-            BlockedError: If runner-tools-metadata-url is not an http(s) URL.
+            BlockedError: If runner-releases-url is not an http(s) URL.
         """
         configurator_data = requirer.get_data()
         return cls(
@@ -395,22 +395,22 @@ class CharmState:
             desired_entities=_get_desired_entities(configurator_data),
             configurator_data=configurator_data,
             configurator_related=requirer.is_related,
-            runner_tools_metadata_url=_get_runner_tools_metadata_url(charm),
+            runner_releases_url=_get_runner_releases_url(charm),
         )
 
 
-def _get_runner_tools_metadata_url(charm: ops.CharmBase) -> str:
-    """Read the runner tools releases URL from config, empty when unset.
+def _get_runner_releases_url(charm: ops.CharmBase) -> str:
+    """Read the runner releases URL from config, empty when unset.
 
     Raises:
         BlockedError: If the value is set but is not an http(s) URL with a host,
             which GARM would reject.
     """
-    url = str(charm.config.get(RUNNER_TOOLS_METADATA_URL_CONFIG_NAME) or "").strip()
+    url = str(charm.config.get(RUNNER_RELEASES_URL_CONFIG_NAME) or "").strip()
     if not url:
         return ""
     invalid = BlockedError(
-        f"Invalid {RUNNER_TOOLS_METADATA_URL_CONFIG_NAME}: {url!r} is not an http(s) URL"
+        f"Invalid {RUNNER_RELEASES_URL_CONFIG_NAME}: {url!r} is not an http(s) URL"
     )
     try:
         parsed = urllib.parse.urlparse(url)
