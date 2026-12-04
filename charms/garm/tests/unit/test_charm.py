@@ -48,7 +48,7 @@ from charm_state import (
     DEBUG_SSH_INTEGRATION_NAME,
     GARM_CONFIGURATOR_RELATION_NAME,
     PROVIDER_TYPE_LXD,
-    RUNNER_TOOLS_METADATA_URL_CONFIG_NAME,
+    RUNNER_RELEASES_URL_CONFIG_NAME,
     ProviderConfig,
 )
 from garm_api import GarmApiError, GarmConnectionError
@@ -2053,18 +2053,18 @@ def test_reconcilers_run_in_dependency_order(ctx: Context, garm_api: _GarmApiMoc
             id="default",
         ),
         pytest.param(
-            {RUNNER_TOOLS_METADATA_URL_CONFIG_NAME: " https://example.com/releases\n"},
+            {RUNNER_RELEASES_URL_CONFIG_NAME: " https://example.com/releases\n"},
             "https://example.com/releases",
             id="custom",
         ),
-        pytest.param({RUNNER_TOOLS_METADATA_URL_CONFIG_NAME: ""}, "", id="unset"),
+        pytest.param({RUNNER_RELEASES_URL_CONFIG_NAME: ""}, "", id="unset"),
     ],
 )
-def test_runner_tools_metadata_url_reaches_the_github_endpoint(
+def test_runner_releases_url_reaches_the_github_endpoint(
     ctx: Context, garm_api: _GarmApiMocks, config: dict[str, str], expected_url: str
 ):
     """
-    arrange: A ready charm whose runner-tools-metadata-url is left at its default, set with
+    arrange: A ready charm whose runner-releases-url is left at its default, set with
         stray whitespace, or emptied.
     act: Run update-status.
     assert: The github.com endpoint is reconciled to the stripped URL. The default points at
@@ -2089,22 +2089,22 @@ def test_runner_tools_metadata_url_reaches_the_github_endpoint(
     ],
     ids=["no-scheme", "not-http", "malformed-host", "invalid-port"],
 )
-def test_invalid_runner_tools_metadata_url_blocks_the_update(
+def test_invalid_runner_releases_url_blocks_the_update(
     ctx: Context, garm_api: _GarmApiMocks, url: str
 ):
     """
-    arrange: A ready charm whose runner-tools-metadata-url is not an http(s) URL, which GARM
+    arrange: A ready charm whose runner-releases-url is not an http(s) URL, which GARM
         would reject.
     act: Run update-status.
     assert: The unit blocks naming the option and nothing is applied, so the operator sees
         the mistake instead of a generic GARM sync failure.
     """
     out = ctx.run(
-        ctx.on.update_status(), _state(config={RUNNER_TOOLS_METADATA_URL_CONFIG_NAME: url})
+        ctx.on.update_status(), _state(config={RUNNER_RELEASES_URL_CONFIG_NAME: url})
     )
 
     assert isinstance(out.unit_status, ops.BlockedStatus)
-    assert out.unit_status.message.startswith(f"Invalid {RUNNER_TOOLS_METADATA_URL_CONFIG_NAME}:")
+    assert out.unit_status.message.startswith(f"Invalid {RUNNER_RELEASES_URL_CONFIG_NAME}:")
     assert "garm-command" not in out.get_container(CONTAINER_NAME).layers
     garm_api.auth.from_login.assert_not_called()
 

@@ -33,7 +33,7 @@ config:
         "value" key. Set this to the existing passphrase when moving it out of
         the charm-owned garm-secrets secret; changing it makes existing encrypted
         database values unreadable.
-    runner-tools-metadata-url:
+    runner-releases-url:
       type: string
       default: https://api.github.com/repos/canonical/github-actions-runner/releases
       description: |

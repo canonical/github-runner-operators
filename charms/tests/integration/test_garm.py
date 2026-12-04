@@ -437,14 +437,14 @@ def test_charm_reconciles_org_and_scaleset(
     )
 
 
-def test_charm_sets_runner_tools_metadata_url(
+def test_charm_sets_runner_releases_url(
     juju: jubilant.Juju,
     configurator_garm: str,
     configurator_with_image: str,
 ):
     """
     arrange: GARM and garm-configurator are integrated, so the charm reconciles GARM, with
-        runner-tools-metadata-url at its default.
+        runner-releases-url at its default.
     act: Read the github.com endpoint, then set the option to another URL, then empty it.
     assert: The endpoint carries the default, then each new value, so GARM takes runner
         binaries from the configured releases and goes back to GitHub's when emptied, even
@@ -453,7 +453,7 @@ def test_charm_sets_runner_tools_metadata_url(
     address = _get_garm_address(juju, configurator_garm)
     base_url = _garm_api_base_url(address)
     token = _garm_first_run(juju, address)
-    option = "runner-tools-metadata-url"
+    option = "runner-releases-url"
     default = str(juju.config(configurator_garm)[option])
 
     try:

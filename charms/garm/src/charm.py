@@ -1385,7 +1385,7 @@ class GarmCharm(paas_charm.go.Charm):
                 self._build_desired_credentials(charm_state.configurator_data)
             )
             auth_client.set_tools_metadata_url(
-                DEFAULT_GITHUB_ENDPOINT, charm_state.runner_tools_metadata_url
+                DEFAULT_GITHUB_ENDPOINT, charm_state.runner_releases_url
             )
             EntityReconciler(auth_client, agent_mode).reconcile(charm_state.desired_entities)
             template_id = _apply_garm_template(auth_client, charm_state.ssh_debug_connections)
