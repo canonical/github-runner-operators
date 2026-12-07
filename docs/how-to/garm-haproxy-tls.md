@@ -209,7 +209,7 @@ Do not use ``--insecure`` for these checks: it skips certificate validation.
 Request the protected controller endpoint without credentials:
 
 ```bash
-curl -sS -i https://garm.example.com/api/v1/controller
+curl -sS -i https://garm.example.com/api/v1/controller-info
 ```
 
 After GARM has initialized, a ``401`` response with GARM's
