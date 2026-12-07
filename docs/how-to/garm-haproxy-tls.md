@@ -182,6 +182,41 @@ runner VMs outside the Kubernetes cluster. Do not treat that fallback as the
 production endpoint. Once the relation supplies an external URL, the charm
 reconciles GARM's controller URLs again.
 
+## Verify the TLS endpoint
+
+Run the following checks from a host that can resolve and reach the configured
+hostname. For a self-signed certificate, first retrieve the CA certificate from
+the machine model:
+
+```bash
+juju run -m <machine-controller>:garm-ingress \
+  self-signed-certificates/leader get-ca-certificate
+```
+
+Save the action's ``ca-certificate`` value, including its PEM delimiters, to
+``$HOME/garm-ca.pem``. Tell ``curl`` to trust it for the commands in this
+session:
+
+```bash
+export CURL_CA_BUNDLE="$HOME/garm-ca.pem"
+```
+
+If you chose a CA-signed certificate, use the system trust store or set
+``CURL_CA_BUNDLE`` to the CA bundle supplied by your certificate provider.
+Do not use ``--insecure`` for these checks: it skips certificate validation.
+
+Request the protected controller endpoint without credentials:
+
+```bash
+curl -sS -i https://garm.example.com/api/v1/controller
+```
+
+After GARM has initialized, a ``401`` response with GARM's
+``Authentication failed`` message confirms that the request reached its API.
+The request must not report a TLS error. If routing fails, check that HAProxy
+can reach the GARM unit addresses on port 8080 and inspect the application
+statuses in both models.
+
 ## Keep metrics private
 
 GARM's API and metrics share port 8080. There is no separate GARM metrics port
@@ -208,68 +243,11 @@ stack. The important properties are:
 
 - the monitoring system can reach the private Kubernetes service;
 - TCP port 8080 is not exposed to the Internet; and
-- no public HAProxy route sends ``/metrics`` to GARM.
+- the ingress route excludes the literal ``/metrics`` path.
 
 If an external monitoring system must scrape metrics, give it a separate,
 network-restricted path or hostname. Do not remove the deny rule from the
 runner endpoint.
-
-## Verify the TLS endpoint
-
-Run the following checks from a host that can resolve and reach the configured
-hostname. For a self-signed certificate, first retrieve the CA certificate from
-the machine model:
-
-```bash
-juju run -m <machine-controller>:garm-ingress \
-  self-signed-certificates/leader get-ca-certificate
-```
-
-Save the action's ``ca-certificate`` value, including its PEM delimiters, to
-``$HOME/garm-ca.pem``. Tell ``curl`` to trust it for the commands in this
-session:
-
-```bash
-export CURL_CA_BUNDLE="$HOME/garm-ca.pem"
-```
-
-If you chose a CA-signed certificate, use the system trust store or set
-``CURL_CA_BUNDLE`` to the CA bundle supplied by your certificate provider.
-Do not use ``--insecure`` for these checks: it skips certificate validation.
-
-Obtain the admin credentials using the
-{ref}`GARM credentials action <how_to_retrieve_garm_credentials>`. In a Bash
-session, enter the credentials when prompted and log in over HTTPS:
-
-```bash
-GARM_URL="https://garm.example.com/api/v1"
-read -r -p 'GARM username: ' GARM_USERNAME
-read -r -s -p 'GARM password: ' GARM_PASSWORD
-echo
-export GARM_USERNAME GARM_PASSWORD
-TOKEN=$(jq -n '{username: env.GARM_USERNAME, password: env.GARM_PASSWORD}' | \
-  curl -fsS -X POST -H 'Content-Type: application/json' \
-  --data-binary @- "$GARM_URL/auth/login" | jq -er .token)
-unset GARM_USERNAME GARM_PASSWORD
-```
-
-The login must return a token without a TLS error. Use it to check the
-controller URLs:
-
-```bash
-curl -fsS -H "Authorization: Bearer $TOKEN" "$GARM_URL/controller" \
-  | jq '{metadata_url, callback_url, webhook_url, agent_url, allow_insecure_garm_agent}'
-```
-
-After the HAProxy relation is ready, the output should show:
-
-- ``metadata_url``, ``callback_url``, ``webhook_url``, and ``agent_url`` using
-  ``https://garm.example.com``; and
-- ``allow_insecure_garm_agent`` set to ``false``.
-
-The agent URL is especially important: GARM agents use it for their callback
-connection, and the agent's remote shell is disabled when the effective URL is
-plain HTTP.
 
 Check that the ingress does not return GARM's Prometheus exposition for
 ``/metrics`` or an encoded variant:
@@ -291,14 +269,52 @@ juju run -m <machine-controller>:garm-ingress haproxy/leader get-proxied-endpoin
 juju config -m <machine-controller>:garm-ingress ingress-configurator deny-paths
 ```
 
-If routing fails, check that HAProxy can reach the GARM unit addresses on port
-8080 and inspect the application statuses in both models.
-
-## Configure runner trust for a self-signed certificate
+## Configure runner trust and inspect controller URLs
 
 For a self-signed certificate, runners must trust the generated CA before they
-connect to GARM. The charm does not currently configure GARM's CA bundle. Set
-it through the GARM API using the CA file and token from the previous section:
+connect to GARM. The charm does not currently configure GARM's CA bundle. To
+set the bundle or check the controller URLs, authenticate to the GARM API.
+Otherwise, skip this section.
+
+Obtain the admin credentials using the
+{ref}`GARM credentials action <how_to_retrieve_garm_credentials>`. In a Bash
+session, enter the credentials when prompted and log in over HTTPS:
+
+```bash
+GARM_URL="https://garm.example.com/api/v1"
+read -r -p 'GARM username: ' GARM_USERNAME
+read -r -s -p 'GARM password: ' GARM_PASSWORD
+echo
+export GARM_USERNAME GARM_PASSWORD
+TOKEN=$(jq -n '{username: env.GARM_USERNAME, password: env.GARM_PASSWORD}' | \
+  curl -fsS -X POST -H 'Content-Type: application/json' \
+  --data-binary @- "$GARM_URL/auth/login" | jq -er .token)
+unset GARM_USERNAME GARM_PASSWORD
+```
+
+### Check the controller URLs
+
+Optionally, use the token to check the URLs that GARM advertises:
+
+```bash
+curl -fsS -H "Authorization: Bearer $TOKEN" "$GARM_URL/controller" \
+  | jq '{metadata_url, callback_url, webhook_url, agent_url, allow_insecure_garm_agent}'
+```
+
+After the HAProxy relation is ready, the output should show:
+
+- ``metadata_url``, ``callback_url``, ``webhook_url``, and ``agent_url`` using
+  ``https://garm.example.com``; and
+- ``allow_insecure_garm_agent`` set to ``false``.
+
+The agent URL is especially important: GARM agents use it for their callback
+connection, and the agent's remote shell is disabled when the effective URL is
+plain HTTP.
+
+### Set the CA bundle
+
+If you use a self-signed certificate, set the bundle through the GARM API using
+the CA file from the TLS check. Otherwise, skip this step:
 
 ```bash
 jq -Rs '{ca_cert_bundle: @base64}' < "$HOME/garm-ca.pem" | \
@@ -311,7 +327,9 @@ GARM supplies the bundle to newly created runners through their initialization
 data. Set the bundle before allowing jobs to create runners, and ensure the
 runner image supports installing it. Existing runners need their trust updated
 or must be replaced. If the CA changes, update the bundle and runner trust
-again. When finished, remove the token from the shell:
+again.
+
+When finished, remove the token from the shell:
 
 ```bash
 unset TOKEN
