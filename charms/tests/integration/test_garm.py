@@ -437,6 +437,78 @@ def test_charm_reconciles_org_and_scaleset(
     )
 
 
+def test_charm_disables_and_reenables_the_scaleset(
+    juju: jubilant.Juju,
+    configurator_garm: str,
+    configurator_with_image: str,
+):
+    """
+    arrange: GARM and garm-configurator are integrated and the scaleset has converged as
+        enabled.
+    act: Set the configurator's enabled option to false and wait for GARM to converge, then
+        set it back to true.
+    assert: GARM reports the scaleset disabled — GARM tags Enabled ``omitempty``, so a
+        disabled scaleset comes back with no ``enabled`` key — and serving again afterwards,
+        so an operator stops GitHub Actions routing jobs to the scaleset, and restores it,
+        with one config change each.
+    """
+    address = _get_garm_address(juju, configurator_garm)
+    base_url = _garm_api_base_url(address)
+    token = _garm_first_run(juju, address)
+    _wait_for_scaleset(base_url, token, _SCALESET_TEST_NAME)
+
+    try:
+        juju.config(configurator_with_image, values={"enabled": "false"})
+        _wait_for_config_applied(juju, configurator_garm, configurator_with_image)
+        _wait_for_scaleset_disabled(base_url, token, _SCALESET_TEST_NAME)
+    finally:
+        juju.config(configurator_with_image, values={"enabled": "true"})
+        _wait_for_config_applied(juju, configurator_garm, configurator_with_image)
+
+    assert (
+        _wait_for_scaleset(base_url, token, _SCALESET_TEST_NAME).get("enabled") is True
+    )
+
+
+@retry(
+    retry=retry_if_exception_type(
+        (AssertionError, requests.exceptions.RequestException)
+    ),
+    wait=wait_exponential(multiplier=1, min=2, max=15),
+    stop=stop_after_attempt(10),
+    reraise=True,
+)
+def _wait_for_scaleset_disabled(base_url: str, token: str, name: str) -> dict:
+    """Wait until the generation of *name* is disabled in GARM.
+
+    GARM tags Enabled ``omitempty``, so a disabled scaleset comes back with no
+    ``enabled`` key at all. Unlike ``_find_scaleset``, this matches a generation
+    whatever its enabled state, so it can observe the disabled scaleset.
+
+    Args:
+        base_url: GARM API base URL.
+        token: JWT token for authentication.
+        name: Logical scaleset name whose generation must be disabled.
+
+    Returns:
+        The disabled generation.
+    """
+    generation = re.compile(rf"^{re.escape(name)}({_SCALESET_GENERATION_SUFFIX})?$")
+    matching = [
+        scaleset
+        for scaleset in _list_scalesets(base_url, token)
+        if generation.match(scaleset.get("name") or "")
+    ]
+    names = [scaleset.get("name") for scaleset in matching]
+    assert len(matching) == 1, (
+        f"Expected exactly one generation of {name!r}, got {names!r}"
+    )
+    assert "enabled" not in matching[0], (
+        f"Expected the scaleset to be disabled, got {matching[0]!r}"
+    )
+    return matching[0]
+
+
 def test_charm_sets_runner_releases_url(
     juju: jubilant.Juju,
     configurator_garm: str,

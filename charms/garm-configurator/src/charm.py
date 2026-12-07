@@ -205,6 +205,7 @@ class GarmConfiguratorCharm(ops.CharmBase):
                 labels=state.scaleset_config.labels,
                 runner_group=state.scaleset_config.runner_group,
                 enable_shell=str(state.scaleset_config.enable_shell).lower(),
+                enabled=str(state.scaleset_config.enabled).lower(),
                 pre_install_scripts=(
                     json.dumps({"pre_install.sh": pre_install}) if pre_install else ""
                 ),

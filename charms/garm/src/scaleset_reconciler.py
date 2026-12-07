@@ -141,6 +141,7 @@ class ScalesetSpec:
     max_runners: int
     entity_type: str
     entity_name: str
+    enabled: bool = True
     os_type: str = "linux"
     labels: list[str] = field(default_factory=list)
     runner_group: str = "Default"
@@ -462,9 +463,13 @@ class ScalesetReconciler:
         # it enabled buys GARM that interval, and covers the charm dying in between.
         # The cost is one extra reconcile before a retirement that could have started
         # this pass, which is the safe direction to be wrong in.
+        # A disabled replacement never opens a session, so there are no shared labels
+        # to hand over and the wait is pointless: the predecessor retires at once, and
+        # its labels simply stop being served, which is what disabling the scaleset
+        # means.
         replacement_seen_enabled = (
             active_name in observed and observed[active_name].enabled is True
-        )
+        ) or not spec.enabled
 
         progress: list[ScalesetProgress] = []
         for name in family:
@@ -1093,7 +1098,10 @@ class ScalesetReconciler:
                 "os_type": spec.os_type,
                 "min_idle_runners": spec.min_idle_runners,
                 "max_runners": spec.max_runners,
-                "enabled": True,
+                # A disabled scaleset keeps its configured counts: GARM rejects
+                # max_runners=0 on create, and a disabled scaleset launches no
+                # runners whatever the counts say.
+                "enabled": spec.enabled,
                 "labels": sorted(spec.labels),
                 "github_runner_group": spec.runner_group or None,
                 "enable_shell": spec.enable_shell,
@@ -1162,7 +1170,7 @@ class ScalesetReconciler:
             flavor=spec.flavor,
             min_idle_runners=spec.min_idle_runners,
             max_runners=spec.max_runners,
-            enabled=True,
+            enabled=spec.enabled,
             runner_group=spec.runner_group or None,
             enable_shell=spec.enable_shell,
             extra_specs=extra_specs,
@@ -1191,7 +1199,11 @@ class ScalesetReconciler:
             or observed.flavor != spec.flavor
             or observed.max_runners != spec.max_runners
             or observed.min_idle_runners != spec.min_idle_runners
-            or observed.enabled is not True
+            # Truthy, not `is not True`: GARM tags Enabled `omitempty`, so a
+            # disabled scaleset reads back with no `enabled` key (None), and the
+            # comparison is bidirectional so a disabled spec converges to a no-op
+            # instead of re-disabling on every pass.
+            or bool(observed.enabled) != spec.enabled
             or observed.github_runner_group != (spec.runner_group or None)
             or bool(observed.enable_shell) != spec.enable_shell
             or observed_extra.get("pre_install_scripts", {})

@@ -80,6 +80,11 @@ When `provider-type` is `lxd`, the provider options are:
 The GitHub App ID, installation ID, and private key are also required for GitHub authentication. Review the remaining
 options and defaults before applying the configuration.
 
+The `enabled` option controls whether the scaleset is active. Setting `enabled` to `false` disables the scaleset in
+GARM: GitHub Actions stops routing new jobs to it, GARM stops launching runners, and its idle runners drain. The
+scaleset's configuration is kept, so setting the option back to `true` re-enables it with its configured capacity.
+See {ref}`how_to_disable_a_scaleset` for the operational procedure.
+
 ```{seealso}
 [Configurations for GARM configurator charm](https://charmhub.io/garm-configurator/configurations)
 ```

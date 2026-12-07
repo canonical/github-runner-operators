@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-07
+
+- `garm-configurator`: add the `enabled` option, defaulting to `true`. Setting `enabled` to `false` disables the scale set in GARM: GitHub Actions stops routing new jobs to it, GARM stops launching runners, and its idle runners drain while runners mid-job finish. The scale set's configuration is kept, so setting the option back to `true` re-enables it with its configured capacity. The `garm` charm applies the flag to the scale set; upgrade `garm` before `garm-configurator` so the flag takes effect immediately.
+
 ## 2026-12-04
 
 - `garm`: rename the `runner-tools-metadata-url` option to `runner-releases-url`. The default and behavior are unchanged. **Breaking change:** a deployment that set `runner-tools-metadata-url` must set `runner-releases-url` instead, or GARM goes back to the default releases.

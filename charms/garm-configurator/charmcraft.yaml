@@ -179,6 +179,14 @@ config:
         websocket, so the garm charm needs an ingress for the agent to dial back to, and
         that ingress must terminate TLS: the agent silently disables its shell whenever
         the agent URL is cleartext, rather than expose a shell in the clear.
+    enabled:
+      type: boolean
+      default: true
+      description: |
+        Whether the scaleset is enabled. Set to false to disable the scaleset in GARM:
+        GitHub Actions stops routing new jobs to it, GARM stops launching runners, and
+        its idle runners drain. The scaleset's configuration is kept, so setting the
+        option back to true re-enables it with its configured capacity.
     pre-install-scripts:
       type: string
       description: |
