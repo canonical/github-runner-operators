@@ -21,12 +21,14 @@ scale set in GARM:
 - GitHub Actions stops routing new jobs to the scale set. GARM closes the
   scale set's GitHub message session, which is what GitHub uses to assign jobs.
 - GARM stops launching new runners for the scale set.
-- Idle runners drain. Runners that are mid-job are left to finish.
+- Idle runners are reaped down to the configured `min-idle-runner` count (0 by
+  default), so a scale set disabled with a nonzero minimum keeps those runners
+  standing. Runners that are mid-job are left to finish.
 
 The scale set's configuration — labels, capacity, image, and registration — is
 kept, so re-enabling restores it with its configured capacity. The runner
-counts held by GARM are not changed by disabling; GARM itself stops scaling a
-disabled scale set.
+counts held by GARM are not changed by disabling: GARM stops scaling the scale
+set up, and its scale-down only reaps idle runners, as above.
 
 ## Disable a scale set
 
