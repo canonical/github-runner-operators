@@ -119,8 +119,9 @@ juju config ingress-configurator \
 
 HAProxy routes the remaining GARM paths, including metadata, callback, and agent
 paths. ``deny-paths`` excludes the literal ``/metrics`` path from that route.
-Do not expose GARM's port 8080 directly to untrusted networks. The connection
-from HAProxy to GARM uses HTTP, so protect the backend network as well.
+Do not expose GARM's port 8080 directly to networks outside your trusted
+environment. The connection from HAProxy to GARM uses HTTP, so protect the
+backend network as well.
 
 ## Configure DNS
 
