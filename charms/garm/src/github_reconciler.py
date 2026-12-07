@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from garm_api import GarmApiError, GarmAuthenticatedClient
 from garm_client.models.create_github_credentials_params import CreateGithubCredentialsParams
 from garm_client.models.github_app import GithubApp
+from garm_client.models.github_pat import GithubPAT
 from garm_client.models.update_github_credentials_params import UpdateGithubCredentialsParams
 
 logger = logging.getLogger(__name__)
@@ -100,6 +101,20 @@ class GithubReconciler:
                     )
 
     def _create_credential(self, spec: CredentialSpec) -> None:
+        # THROWAWAY (test/garm-riscv64): a "private key" that is not PEM is a PAT, so the
+        # riscv64 e2e can run without a GitHub App. Never merge.
+        if "-----BEGIN" not in spec.private_key:
+            logger.info("Creating PAT GitHub credential (e2e hack): name='%s'", spec.name)
+            self._client.create_credentials(
+                CreateGithubCredentialsParams(
+                    name=spec.name,
+                    endpoint=spec.endpoint,
+                    auth_type="pat",
+                    description=spec.description or None,
+                    pat=GithubPAT(oauth2_token=spec.private_key.strip()),
+                )
+            )
+            return
         params = CreateGithubCredentialsParams(
             name=spec.name,
             endpoint=spec.endpoint,
