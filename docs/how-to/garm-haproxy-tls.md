@@ -5,6 +5,9 @@ myst:
 ---
 
 (how_to_garm_haproxy_tls)=
+
+# Put GARM behind HAProxy with TLS termination
+
 ```{note}
 This guide is for deployments without an existing ingress. GARM requires
 the standard ``ingress`` relation interface, so if your Kubernetes model
@@ -14,9 +17,10 @@ with it directly and skip the HAProxy setup:
     juju integrate garm:ingress traefik-k8s
 
 Make sure that provider terminates TLS, is reachable from the runner
-network, and does not expose GARM's ``/metrics`` path. The steps in
-{ref}`Keep metrics private <...>` and the controller URL checks below still apply.
-# Put GARM behind HAProxy with TLS termination
+network, and does not expose GARM's ``/metrics`` path. The network restrictions
+in {ref}`Keep metrics private <garm_haproxy_keep_metrics_private>` and the
+controller URL checks below still apply.
+```
 
 GARM serves its API and Prometheus metrics on port 8080. This guide puts the
 workload behind the HAProxy charm and terminates client TLS at HAProxy. It also
@@ -227,6 +231,8 @@ After GARM has initialized, a ``401`` response with GARM's
 The request must not report a TLS error. If routing fails, check that HAProxy
 can reach the GARM unit addresses on port 8080 and inspect the application
 statuses in both models.
+
+(garm_haproxy_keep_metrics_private)=
 
 ## Keep metrics private
 
