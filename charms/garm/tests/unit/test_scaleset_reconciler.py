@@ -2162,7 +2162,7 @@ def test_a_replacement_enabled_this_pass_does_not_retire_its_predecessor_yet():
         this same pass has no GitHub message session yet; retiring the generation still
         serving the shared labels would leave them unserved until it comes up. The wait
         costs one reconcile and is the point of reading the pre-pass snapshot — see
-        `replacement_seen_enabled`.
+        `predecessor_can_retire`.
     """
     client = FakeGarmClient(
         providers=["openstack-demo"],
@@ -2185,7 +2185,7 @@ def test_a_disabled_replacement_lets_the_predecessor_retire_at_once():
     act: Reconcile.
     assert: The disabled replacement is created and the predecessor is disabled in the same
         pass: a disabled replacement never opens a listener session, so there are no shared
-        labels to hand over, and the predecessor must not wait to be "seen enabled".
+        labels to hand over and the predecessor can retire at once.
     """
     client = FakeGarmClient(
         providers=["openstack-demo"],
