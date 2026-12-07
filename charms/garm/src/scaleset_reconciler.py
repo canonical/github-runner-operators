@@ -455,19 +455,13 @@ class ScalesetReconciler:
             One entry per replaced generation not yet gone.
         """
         # Read from `observed`, the snapshot taken before this pass's own create and
-        # update: the check asks whether an earlier pass saw the replacement enabled,
-        # not whether it is enabled now, and the difference is deliberate. A
-        # replacement this pass has just enabled is not yet serving — GARM restarts
-        # the listener asynchronously, so its GitHub message session may not exist for
-        # a while yet — and closing the predecessor's session before then leaves the
-        # labels they share unserved. Requiring an earlier pass to have seen it enabled
-        # buys GARM that interval, and covers the charm dying in between. The cost is
-        # one extra reconcile before a retirement that could have started this pass,
-        # which is the safe direction to be wrong in.
-        # A disabled replacement never opens a session, so there are no shared labels
-        # to hand over and the wait is pointless: the predecessor retires at once, and
-        # its labels simply stop being served, which is what disabling the scaleset
-        # means.
+        # update: a replacement this pass has just enabled is not yet serving — GARM
+        # restarts listeners asynchronously — and closing the predecessor before its
+        # session exists leaves the labels they share unserved. Requiring an earlier
+        # pass to have seen it enabled buys that interval, and covers the charm dying
+        # in between; the cost is one extra reconcile, the safe direction to be wrong
+        # in. A disabled replacement never opens a session, so there is nothing to
+        # hand over and the predecessor may retire at once.
         predecessor_can_retire = (
             active_name in observed and observed[active_name].enabled is True
         ) or not spec.enabled
