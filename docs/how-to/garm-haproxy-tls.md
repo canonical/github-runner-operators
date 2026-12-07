@@ -8,10 +8,10 @@ myst:
 
 # Put GARM behind HAProxy with TLS termination
 
-GARM serves its API and Prometheus metrics on port 8080. The GARM workload does
-not terminate TLS. This guide puts the workload behind the HAProxy charm,
-terminates client TLS at HAProxy, and keeps the metrics endpoint off the public
-route.
+GARM serves its API and Prometheus metrics on port 8080. This guide puts the
+workload behind the HAProxy charm and terminates client TLS at HAProxy. It also
+configures a metrics path rule, but network restrictions are still needed to
+protect the metrics endpoint.
 
 The guide uses ``ingress-configurator`` as the adapter between GARM's
 ``ingress`` relation and HAProxy's ``haproxy-route`` relation. It is also the
@@ -27,29 +27,22 @@ Use two Juju models when the charms run on their normal substrates:
 - **Machine model:** ``haproxy``, ``ingress-configurator``, and a certificate
   provider.
 
-Offer ``ingress-configurator:ingress`` from the machine model and consume it in
-the Kubernetes model. The adapter and HAProxy stay in the same model, so the
-``haproxy-route`` relation remains local to the proxy model.
-
 ```{mermaid}
 flowchart LR
-    R[Runner VMs and GitHub] -->|HTTPS :443| H["HAProxy<br/>TLS termination"]
-    H --> IC["ingress-configurator<br/>route adapter"]
-    IC -->|cross-model ingress| G["garm<br/>API and callbacks :8080"]
+    R[Runner VMs] -->|HTTPS :443| H["HAProxy<br/>TLS termination"]
+    H -->|HTTP :8080| G["garm<br/>API and callbacks"]
+    IC["ingress-configurator<br/>route adapter"] -. configures route .-> H
+    IC -. cross-model ingress relation .- G
     G --> PG[(postgresql-k8s)]
-    IC -. deny /metrics .- M["Monitoring<br/>via private metrics relation"]
+    M[Monitoring] -->|private metrics scrape| G
 ```
 
-The certificate provider is either:
-
-- ``self-signed-certificates`` for development or an isolated test
-  environment; or
-- ``manual-tls-certificates`` (or another provider implementing
-  ``tls-certificates``) for a certificate signed by the required CA.
-
-For production, use a certificate whose CA is trusted by GitHub and by the
-runner image. A self-signed certificate also requires the CA to be trusted by
-the runner VMs before they can call GARM.
+The runner VMs and other clients must trust the CA that signed HAProxy's
+certificate. For production, use a certificate signed by a CA trusted by those
+clients. The scale sets configured by the GARM charm poll GitHub for jobs and
+do not require inbound GitHub webhooks. A separate webhook-based deployment
+would also need GitHub to reach its HTTPS webhook endpoint and, with TLS
+verification enabled, trust its certificate.
 
 ## Prepare the models
 
@@ -59,49 +52,63 @@ GARM configurator is integrated with GARM. Follow the
 
 You also need:
 
-- a DNS name, such as ``garm.example.com``, that resolves to the HAProxy
-  address;
-- network access from GitHub and the runner VMs to HAProxy on TCP port 443;
+- a DNS name, such as ``garm.example.com``, in a zone you can update;
+- a Juju controller on a machine cloud for HAProxy;
+- network access from the runner VMs and your client to HAProxy on TCP port
+  443;
+- a firewall or equivalent network control that restricts ingress access to
+  trusted clients;
+- network access from HAProxy to the GARM Kubernetes unit addresses on TCP port
+  8080; the cross-model relation does not establish this network route;
 - permission to create a cross-model relation between the two models; and
 - a monitoring system in the Kubernetes model if metrics are required.
 
-Create or select a machine model for HAProxy and switch to it for the next
-commands:
+The examples use the Kubernetes model ``garm``. Create a machine model on your
+machine controller, replacing ``<machine-controller>`` with its name, or
+switch to an existing machine model:
 
 ```bash
-juju add-model garm-ingress
-juju switch garm-ingress
+juju add-model -c <machine-controller> garm-ingress
 ```
 
-The Kubernetes model is called ``garm`` in the examples below. Replace model
-and controller names with those used by your deployment.
+Replace the model and controller names in the commands below with those used
+by your deployment. For example, the linked tutorial uses the model name
+``garm-tutorial``.
 
 ## Deploy HAProxy and the route adapter
 
-Deploy HAProxy, a certificate provider, and the adapter in the machine model:
+Deploy HAProxy and the adapter in the machine model:
 
 ```bash
 juju deploy haproxy --channel=3.2/edge --base=ubuntu@26.04
 juju deploy ingress-configurator --channel=edge
-juju deploy self-signed-certificates cert
-
-juju integrate haproxy:certificates cert:certificates
 juju integrate ingress-configurator:haproxy-route haproxy:haproxy-route
 ```
 
-For a production certificate, replace ``self-signed-certificates`` with
-``manual-tls-certificates``:
+Choose **one** certificate provider. For development or an isolated test
+environment, deploy the self-signed provider:
 
 ```bash
-juju remove-application cert --force
-juju deploy manual-tls-certificates cert
-juju integrate haproxy:certificates cert:certificates
+juju deploy self-signed-certificates --channel=1/stable
+juju integrate haproxy:certificates self-signed-certificates:certificates
 ```
 
-Use the manual certificate charm's actions to sign and provide HAProxy's CSR.
-Do not relate two certificate providers to the same HAProxy application.
+Alternatively, deploy the manual provider to use a certificate signed by your
+CA:
 
-Set the public hostname and deny the metrics path:
+```bash
+juju deploy manual-tls-certificates --channel=1/stable
+juju integrate haproxy:certificates manual-tls-certificates:certificates
+```
+
+After configuring the hostname and connecting GARM below, follow
+[Provide certificates](https://charmhub.io/manual-tls-certificates/docs/h-provision-certificates)
+to retrieve HAProxy's certificate signing request, have it signed by your CA,
+and supply the certificate and CA chain. Do not integrate both providers with
+the same HAProxy application.
+
+Set the hostname and deny the metrics path, replacing ``garm.example.com``
+with your own name:
 
 ```bash
 juju config haproxy external-hostname=garm.example.com
@@ -110,9 +117,36 @@ juju config ingress-configurator \
   deny-paths=/metrics
 ```
 
-The route adapter forwards the remaining GARM paths, including the metadata,
-callback, webhook, and agent paths. ``deny-paths`` prevents the adapter from
-routing ``/metrics`` to GARM. Do not expose GARM's port 8080 directly.
+HAProxy routes the remaining GARM paths, including metadata, callback, and agent
+paths. ``deny-paths`` excludes the literal ``/metrics`` path from that route.
+Do not expose GARM's port 8080 directly to untrusted networks. The connection
+from HAProxy to GARM uses HTTP, so protect the backend network as well.
+
+## Configure DNS
+
+Find HAProxy's address in the machine model:
+
+```bash
+juju status haproxy
+```
+
+Create an A or AAAA record for the configured hostname pointing to the address
+that the runner network uses to reach HAProxy. A Juju ``Public address`` can
+still be private to your cloud; use a floating IP or load balancer address if
+that is the reachable entry point. Follow your DNS provider's instructions to
+create the record. To deploy a DNS server with Juju, see
+[Your first DNS charm deployment](https://canonical.com/juju/docs/dns-charms/latest/tutorial/simple-deployment/).
+That tutorial creates a test TXT record; configure an A or AAAA record for
+HAProxy instead, and make the DNS server available to the runners.
+
+From a host using the runner network's DNS resolver, check the name:
+
+```bash
+getent hosts garm.example.com
+```
+
+The result should contain the address that runners use to reach HAProxy. The
+name can be private if all clients use a network that can resolve and reach it.
 
 ## Connect the GARM model
 
@@ -120,7 +154,7 @@ Offer the adapter's ingress endpoint from the machine model:
 
 ```bash
 juju offer ingress-configurator:ingress garm-ingress
-juju show-offer garm-ingress
+juju show-offer garm-ingress.garm-ingress
 ```
 
 The last command shows the offer URL. Switch to the Kubernetes model and
@@ -134,7 +168,9 @@ juju integrate garm:ingress garm-ingress:ingress
 
 Use the exact offer URL printed by ``juju show-offer``.
 
-Wait for the relation and certificate provider to settle:
+If you chose ``manual-tls-certificates``, follow its certificate provisioning
+guide linked above now. Then wait for the relation and certificate provider to
+settle:
 
 ```bash
 juju status --watch 5s
@@ -149,9 +185,17 @@ reconciles GARM's controller URLs again.
 ## Keep metrics private
 
 GARM's API and metrics share port 8080. There is no separate GARM metrics port
-to expose through HAProxy. Keep the public route configured with
+to expose through HAProxy. Keep the ingress route configured with
 ``deny-paths=/metrics`` and scrape metrics through the GARM
 ``metrics-endpoint`` relation from Prometheus or COS in the Kubernetes model.
+
+```{important}
+The charm disables authentication on GARM's metrics endpoint. The HAProxy
+path rule matches the request path prefix and is not sufficient as the only
+security boundary: encoded paths may be interpreted differently by HAProxy and
+GARM. Restrict access to the ingress to trusted client networks, and restrict
+direct access to GARM to HAProxy and the monitoring system.
+```
 
 For example, integrate GARM with the monitoring stack used by the deployment:
 
@@ -168,47 +212,52 @@ stack. The important properties are:
 
 If an external monitoring system must scrape metrics, give it a separate,
 network-restricted path or hostname. Do not remove the deny rule from the
-runner and GitHub endpoint.
+runner endpoint.
 
 ## Verify the TLS endpoint
 
-Find the HAProxy address in the machine model and test the public hostname.
-For a self-signed certificate, use the CA certificate from the certificate
-provider or use ``--insecure`` only for a test:
+Run the following checks from a host that can resolve and reach the configured
+hostname. For a self-signed certificate, first retrieve the CA certificate from
+the machine model:
 
 ```bash
-juju switch garm-ingress
-HAPROXY_IP=$(juju status --format=json | \
-  jq -r '.applications.haproxy.units | to_entries[0].value."public-address"')
-
-curl --resolve garm.example.com:443:${HAPROXY_IP} \
-  --insecure https://garm.example.com/api/v1/metadata
+juju run -m <machine-controller>:garm-ingress \
+  self-signed-certificates/leader get-ca-certificate
 ```
 
-A response from the GARM API confirms that HAProxy is routing the request.
-The ``/metrics`` request must not return GARM's Prometheus exposition:
+Save the action's ``ca-certificate`` value, including its PEM delimiters, to
+``$HOME/garm-ca.pem``. Tell ``curl`` to trust it for the commands in this
+session:
 
 ```bash
-curl --resolve garm.example.com:443:${HAPROXY_IP} \
-  --insecure -i https://garm.example.com/metrics
+export CURL_CA_BUNDLE="$HOME/garm-ca.pem"
 ```
 
-Inspect the route adapter and HAProxy endpoints if either request is
-unexpected:
+If you chose a CA-signed certificate, use the system trust store or set
+``CURL_CA_BUNDLE`` to the CA bundle supplied by your certificate provider.
+Do not use ``--insecure`` for these checks: it skips certificate validation.
+
+Obtain the admin credentials using the
+{ref}`GARM credentials action <how_to_retrieve_garm_credentials>`. In a Bash
+session, enter the credentials when prompted and log in over HTTPS:
 
 ```bash
-juju run ingress-configurator/leader get-proxied-endpoints
-juju run haproxy/leader get-proxied-endpoints
+GARM_URL="https://garm.example.com/api/v1"
+read -r -p 'GARM username: ' GARM_USERNAME
+read -r -s -p 'GARM password: ' GARM_PASSWORD
+echo
+export GARM_USERNAME GARM_PASSWORD
+TOKEN=$(jq -n '{username: env.GARM_USERNAME, password: env.GARM_PASSWORD}' | \
+  curl -fsS -X POST -H 'Content-Type: application/json' \
+  --data-binary @- "$GARM_URL/auth/login" | jq -er .token)
+unset GARM_USERNAME GARM_PASSWORD
 ```
 
-Finally, verify the controller URLs from the authenticated GARM API. The
-following request is normally run from a network that can reach the GARM
-service; obtain credentials with the
-{ref}`GARM credentials action <how_to_retrieve_garm_credentials>`:
+The login must return a token without a TLS error. Use it to check the
+controller URLs:
 
 ```bash
-curl -sS -u '<username>:<password>' \
-  http://<garm-service-address>:8080/api/v1/controller \
+curl -fsS -H "Authorization: Bearer $TOKEN" "$GARM_URL/controller" \
   | jq '{metadata_url, callback_url, webhook_url, agent_url, allow_insecure_garm_agent}'
 ```
 
@@ -222,10 +271,55 @@ The agent URL is especially important: GARM agents use it for their callback
 connection, and the agent's remote shell is disabled when the effective URL is
 plain HTTP.
 
-## Handle self-signed certificates
+Check that the ingress does not return GARM's Prometheus exposition for
+``/metrics`` or an encoded variant:
 
-With ``self-signed-certificates``, the certificate is valid only when the
-client trusts the generated CA. Install that CA in the runner image and ensure
-GARM's runner configuration includes the CA bundle required by the GARM agent.
-Otherwise the runner can resolve the public URL but will fail its TLS
-handshake. Prefer a CA already trusted by the runner image for production.
+```bash
+curl -sS -i https://garm.example.com/metrics
+curl --path-as-is -sS -i 'https://garm.example.com/%6detrics'
+```
+
+Also inspect the configured route and ensure no other route exposes the metrics
+path. If either request returns GARM metrics, the endpoint is exposed. Even if
+both requests fail, keep the network restrictions: those checks cannot rule
+out every alternate path representation.
+
+```bash
+juju run -m <machine-controller>:garm-ingress \
+  ingress-configurator/leader get-proxied-endpoints
+juju run -m <machine-controller>:garm-ingress haproxy/leader get-proxied-endpoints
+juju config -m <machine-controller>:garm-ingress ingress-configurator deny-paths
+```
+
+If routing fails, check that HAProxy can reach the GARM unit addresses on port
+8080 and inspect the application statuses in both models.
+
+## Configure runner trust for a self-signed certificate
+
+For a self-signed certificate, runners must trust the generated CA before they
+connect to GARM. The charm does not currently configure GARM's CA bundle. Set
+it through the GARM API using the CA file and token from the previous section:
+
+```bash
+jq -Rs '{ca_cert_bundle: @base64}' < "$HOME/garm-ca.pem" | \
+  curl -fsS -X PUT -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' --data-binary @- "$GARM_URL/controller" \
+  > /dev/null
+```
+
+GARM supplies the bundle to newly created runners through their initialization
+data. Set the bundle before allowing jobs to create runners, and ensure the
+runner image supports installing it. Existing runners need their trust updated
+or must be replaced. If the CA changes, update the bundle and runner trust
+again. When finished, remove the token from the shell:
+
+```bash
+unset TOKEN
+```
+
+## Verify a runner
+
+With a real runner provider and image configured, dispatch a GitHub Actions
+workflow to the scale set's label and check that a runner registers and
+completes the job. The linked GARM tutorial uses placeholder provider values,
+so it cannot perform this runner check without further configuration.
