@@ -11,6 +11,7 @@ import os
 import secrets
 import string
 import typing
+from collections.abc import Mapping
 
 import ops
 import paas_charm.go
@@ -19,6 +20,7 @@ from garm_configurator_relation import (
     ConfiguratorRelation,
     GarmConfiguratorRequirer,
 )
+from garm_configurator_relation import ProviderConfig as RelationProviderConfig
 from paas_charm.app import WorkloadConfig
 from paas_charm.charm_utils import block_if_invalid_data
 
@@ -26,6 +28,8 @@ from agent_tools import AgentToolsError, ensure_agent_tools
 from charm_state import (
     DEBUG_SSH_INTEGRATION_NAME,
     GARM_CONFIGURATOR_RELATION_NAME,
+    PROVIDER_TYPE_LXD,
+    PROVIDER_TYPE_OPENSTACK,
     BlockedError,
     CharmState,
     ProviderConfig,
@@ -172,15 +176,57 @@ def _parse_provider_record(published: str, source: str) -> list[ProviderConfig]:
     for config in configs:
         if not isinstance(config, dict) or not isinstance(config.get("unit_name"), str):
             raise ProviderRecordError(f"{source} holds a provider with no unit name")
-        missing = [field for field in PROVIDER_REQUIRED_FIELDS if not config.get(field)]
+        provider_type = str(config.get("provider_type") or PROVIDER_TYPE_OPENSTACK)
+        required = PROVIDER_REQUIRED_FIELDS.get(provider_type)
+        if required is None:
+            raise ProviderRecordError(
+                f"{source} holds provider {config['unit_name']} with an unknown provider type:"
+                f" {provider_type!r}"
+            )
+        missing = [field for field in required if not config.get(field)]
         if missing:
             raise ProviderRecordError(
                 f"{source} holds provider {config['unit_name']} without {', '.join(missing)}"
             )
-        parsed.append(
-            ProviderConfig(**{field: str(config[field]) for field in PROVIDER_REQUIRED_FIELDS})
-        )
+        parsed.append(_provider_config_from_record(config, provider_type))
     return parsed
+
+
+def _provider_config_from_record(
+    config: Mapping[str, typing.Any], provider_type: str
+) -> ProviderConfig:
+    """Rebuild one recorded provider config.
+
+    Args:
+        config: One provider object from the recorded set.
+        provider_type: The provider type, already validated as a known one.
+
+    Returns:
+        The provider config, with string fields coerced back to their wire types.
+    """
+    if provider_type == PROVIDER_TYPE_LXD:
+        return ProviderConfig(
+            unit_name=str(config["unit_name"]),
+            provider_type=provider_type,
+            lxd_api_url=str(config["lxd_api_url"]),
+            lxd_project_name=str(config.get("lxd_project_name") or "default"),
+            lxd_secure_boot=bool(config.get("lxd_secure_boot", False)),
+            lxd_client_certificate=str(config["lxd_client_certificate"]),
+            lxd_client_key=str(config["lxd_client_key"]),
+            lxd_server_certificate=str(config.get("lxd_server_certificate") or ""),
+        )
+    return ProviderConfig(
+        unit_name=str(config["unit_name"]),
+        provider_type=provider_type,
+        auth_url=str(config["auth_url"]),
+        username=str(config["username"]),
+        password=str(config["password"]),
+        project_name=str(config["project_name"]),
+        user_domain_name=str(config["user_domain_name"]),
+        project_domain_name=str(config["project_domain_name"]),
+        region_name=str(config["region_name"]),
+        network=str(config["network"]),
+    )
 
 
 def _parse_pre_install_scripts(raw: str) -> dict[str, str]:
@@ -389,6 +435,12 @@ class GarmCharm(paas_charm.go.Charm):
         provider was dropped first can never be drained or deleted. A related provider with
         an empty field blocks the hook and leaves GARM running as is.
 
+        A provider whose type changes (OpenStack to LXD or back) keeps its recorded backend
+        published until the scalesets the old backend created have been drained, so their
+        teardown still reaches the backend that owns them. The required scalesets are
+        deferred for that pass: the orphan sweep retires the old ones, and the new backend is
+        recorded once GARM holds none that references the provider.
+
         Args:
             rerun_migrations: Passed through to the parent restart.
 
@@ -430,7 +482,12 @@ class GarmCharm(paas_charm.go.Charm):
         # and a replaced pod must start GARM with the providers that drain needs. An empty
         # set is published the same way, so the workload converges on what the relations and
         # the record justify instead of keeping a set that nothing stands behind.
-        published_providers = self._published_providers(related_providers, recorded_providers)
+        transitioning_providers = self._provider_type_transitions(
+            related_providers, recorded_providers
+        )
+        published_providers = self._published_providers(
+            related_providers, recorded_providers, transitioning_providers
+        )
 
         container = self.unit.get_container(CONTAINER_NAME)
         entrypoint_environment = self._entrypoint_environment(
@@ -472,9 +529,14 @@ class GarmCharm(paas_charm.go.Charm):
         # referenced, and it must not be buried by the framework reporting active afterward.
         # An empty desired state is a real one — with no configurator left the workload runs
         # with no providers, and the pass reconciles that to zero.
-        live_scalesets = self._reconcile_garm_state(charm_state)
+        live_scalesets = self._reconcile_garm_state(charm_state, transitioning_providers)
         self._save_provider_record(
-            self._trimmed_providers(published_providers, related_providers, live_scalesets)
+            self._settle_provider_transitions(
+                self._trimmed_providers(published_providers, related_providers, live_scalesets),
+                related_providers,
+                transitioning_providers,
+                live_scalesets,
+            )
         )
         if not related_providers:
             self._report_waiting_for_configurator()
@@ -652,12 +714,12 @@ class GarmCharm(paas_charm.go.Charm):
     def _get_configurator_provider_configs(
         self, configurator_data: ConfiguratorData
     ) -> list[ProviderConfig]:
-        """Read OpenStack provider configs from all configurator relation units.
+        """Read provider configs from all garm-configurator relation units.
 
         The requirer aggregates every related unit, so each unit yields one provider keyed
-        by its name for TOML provider naming. Passwords stored as Juju secret URIs are
-        resolved at this point so that the plaintext value is available for the provider's
-        clouds.yaml file.
+        by its name for TOML provider naming. Credentials stored as Juju secret URIs are
+        resolved at this point so that the plaintext values are available for the
+        provider's config files.
 
         Args:
             configurator_data: The aggregated garm-configurator relation data.
@@ -684,30 +746,17 @@ class GarmCharm(paas_charm.go.Charm):
 
         configs: list[ProviderConfig] = []
         for relation in configurator_data.relations:
-            provider = relation.provider
-            # Resolve password: may be a plain value or a secret URI.
-            password = provider.openstack_password or ""
-            if not password and provider.openstack_password_secret_uri:
-                password = self._resolve_secret_value(provider.openstack_password_secret_uri)
-
-            configs.append(
-                ProviderConfig(
-                    unit_name=relation.provider_name,
-                    auth_url=provider.openstack_auth_url,
-                    username=provider.openstack_username or "",
-                    password=password,
-                    project_name=provider.openstack_project_name or "",
-                    user_domain_name=provider.openstack_user_domain_name or "",
-                    project_domain_name=provider.openstack_project_domain_name or "",
-                    region_name=provider.openstack_region_name or "",
-                    network=provider.openstack_network or "",
-                )
-            )
+            config = self._configurator_relation_provider_config(relation)
+            if config is not None:
+                configs.append(config)
 
         incomplete = sorted(
             config.unit_name
             for config in configs
-            if not all(config.as_dict()[field] for field in PROVIDER_REQUIRED_FIELDS)
+            if not all(
+                config.as_dict().get(field)
+                for field in PROVIDER_REQUIRED_FIELDS[config.provider_type]
+            )
         )
         if incomplete:
             raise InvalidProviderConfigError(
@@ -721,23 +770,157 @@ class GarmCharm(paas_charm.go.Charm):
         )
         return sorted(configs, key=lambda config: config.unit_name)
 
-    def _published_providers(
-        self, related: list[ProviderConfig], recorded: dict[str, ProviderConfig]
-    ) -> list[ProviderConfig]:
-        """Return the provider set to publish: the record with the relations on top.
+    def _configurator_relation_provider_config(
+        self, relation: ConfiguratorRelation
+    ) -> ProviderConfig | None:
+        """Build the provider config one configurator relation publishes.
+
+        Args:
+            relation: The provider data one configurator relation unit publishes.
+
+        Returns:
+            The provider config, or None when the relation publishes credentials that are
+            not readable yet.
+        """
+        provider = relation.provider
+        unit_name = relation.provider_name
+        if provider.provider_type == PROVIDER_TYPE_LXD:
+            return self._lxd_provider_config(provider, unit_name)
+        return self._openstack_provider_config(provider, unit_name)
+
+    def _openstack_provider_config(
+        self, provider: RelationProviderConfig, unit_name: str
+    ) -> ProviderConfig:
+        """Build one OpenStack provider config, resolving its password secret.
+
+        Args:
+            provider: The provider credentials the configurator unit published.
+            unit_name: The GARM provider name derived from the unit name.
+
+        Returns:
+            The provider config, with the password in plaintext.
+        """
+        # Resolve password: may be a plain value or a secret URI.
+        password = provider.openstack_password or ""
+        if not password and provider.openstack_password_secret_uri:
+            password = self._resolve_secret_value(provider.openstack_password_secret_uri)
+
+        return ProviderConfig(
+            unit_name=unit_name,
+            provider_type=PROVIDER_TYPE_OPENSTACK,
+            auth_url=provider.openstack_auth_url or "",
+            username=provider.openstack_username or "",
+            password=password,
+            project_name=provider.openstack_project_name or "",
+            user_domain_name=provider.openstack_user_domain_name or "",
+            project_domain_name=provider.openstack_project_domain_name or "",
+            region_name=provider.openstack_region_name or "",
+            network=provider.openstack_network or "",
+        )
+
+    def _lxd_provider_config(
+        self, provider: RelationProviderConfig, unit_name: str
+    ) -> ProviderConfig | None:
+        """Build one LXD provider config, resolving its certificate secrets.
+
+        Args:
+            provider: The provider credentials the configurator unit published.
+            unit_name: The GARM provider name derived from the unit name.
+
+        Returns:
+            The provider config, or None when a certificate secret cannot be read yet, so
+            the unit is skipped and retried on the next relation-changed event rather than
+            published with missing credentials.
+        """
+        certificate_uri = provider.lxd_client_certificate_secret_uri
+        key_uri = provider.lxd_client_key_secret_uri
+        if not certificate_uri or not key_uri:
+            logger.warning(
+                "Skipping LXD provider %s: client certificate or key secret URI is missing",
+                unit_name,
+            )
+            return None
+        client_certificate = self._resolve_secret_value(certificate_uri)
+        client_key = self._resolve_secret_value(key_uri)
+        if not client_certificate or not client_key:
+            logger.warning(
+                "Skipping LXD provider %s: client certificate or key secret is not readable",
+                unit_name,
+            )
+            return None
+
+        server_certificate = ""
+        if provider.lxd_server_certificate_secret_uri:
+            server_certificate = self._resolve_secret_value(
+                provider.lxd_server_certificate_secret_uri
+            )
+            if not server_certificate:
+                logger.warning(
+                    "Skipping LXD provider %s: server certificate secret is not readable",
+                    unit_name,
+                )
+                return None
+
+        return ProviderConfig(
+            unit_name=unit_name,
+            provider_type=PROVIDER_TYPE_LXD,
+            lxd_api_url=provider.lxd_api_url or "",
+            lxd_project_name=provider.lxd_project_name or "default",
+            lxd_secure_boot=provider.lxd_secure_boot,
+            lxd_client_certificate=client_certificate,
+            lxd_client_key=client_key,
+            lxd_server_certificate=server_certificate,
+        )
+
+    @staticmethod
+    def _provider_type_transitions(
+        related: list[ProviderConfig], recorded: dict[str, ProviderConfig]
+    ) -> set[str]:
+        """Return providers whose backend type changed while their relation persists.
 
         Args:
             related: The provider configs the remaining relations publish.
             recorded: The recorded configs, by provider name.
 
         Returns:
-            The provider set to publish, ordered by provider name. Relation data wins, so a
-            rotated password reaches GARM.
+            The names of providers that are both recorded and related but with different
+            types. Their recorded backend has to keep serving the scalesets it created until
+            those are gone, because GARM and the scalesets keep addressing them by name.
         """
-        merged = {
-            **recorded,
-            **{config.unit_name: config for config in related},
+        return {
+            config.unit_name
+            for config in related
+            if (previous := recorded.get(config.unit_name)) is not None
+            and previous.provider_type != config.provider_type
         }
+
+    @staticmethod
+    def _published_providers(
+        related: list[ProviderConfig],
+        recorded: dict[str, ProviderConfig],
+        transitioning: set[str],
+    ) -> list[ProviderConfig]:
+        """Return the provider set to publish: the record with the relations on top.
+
+        Args:
+            related: The provider configs the remaining relations publish.
+            recorded: The recorded configs, by provider name.
+            transitioning: Provider names whose type changed, and whose recorded backend must
+                stay published until its scalesets are drained.
+
+        Returns:
+            The provider set to publish, ordered by provider name. Relation data wins, so a
+            rotated password reaches GARM — except for a provider whose type changed, which
+            keeps the recorded config until its old scalesets are gone.
+        """
+        merged = dict(recorded)
+        merged.update(
+            {
+                config.unit_name: config
+                for config in related
+                if config.unit_name not in transitioning
+            }
+        )
         return sorted(merged.values(), key=lambda config: config.unit_name)
 
     def _read_provider_record(self) -> dict[str, ProviderConfig]:
@@ -832,6 +1015,49 @@ class GarmCharm(paas_charm.go.Charm):
                 sorted(unrebuildable),
             )
         return sorted(kept, key=lambda config: config.unit_name)
+
+    @staticmethod
+    def _settle_provider_transitions(
+        trimmed: list[ProviderConfig],
+        related: list[ProviderConfig],
+        transitioning: set[str],
+        scalesets: list[ScaleSet] | None,
+    ) -> list[ProviderConfig]:
+        """Record a changed provider's new backend once its old scalesets are gone.
+
+        Args:
+            trimmed: The provider set that survives the trim.
+            related: The provider configs the remaining relations publish.
+            transitioning: Provider names whose type changed this pass.
+            scalesets: The scalesets GARM still holds after the pass, or None when the pass
+                could not establish that.
+
+        Returns:
+            The set to record. A transitioning provider keeps its old backend while any live
+            scaleset still names it; once none does, the related config replaces it, so the
+            next restart publishes the new backend and the deferred scaleset is created. When
+            the live scalesets are unknown, nothing is switched — the drain may still need it.
+        """
+        if not transitioning or scalesets is None:
+            return trimmed
+        referenced = {scaleset.provider_name for scaleset in scalesets if scaleset.provider_name}
+        settled_names = transitioning - referenced
+        related_by_name = {config.unit_name: config for config in related}
+        settled = settled_names & set(related_by_name)
+        if settled:
+            logger.info(
+                "Provider type change converged for %s; recording the related backend",
+                sorted(settled),
+            )
+        settled_providers = {
+            config.unit_name: (
+                related_by_name[config.unit_name]
+                if config.unit_name in settled_names and config.unit_name in related_by_name
+                else config
+            )
+            for config in trimmed
+        }
+        return sorted(settled_providers.values(), key=lambda config: config.unit_name)
 
     def _save_provider_record(self, published: list[ProviderConfig]) -> None:
         """Record the provider set GARM is running with, so it outlives the pod.
@@ -945,14 +1171,38 @@ class GarmCharm(paas_charm.go.Charm):
             raise
 
     def _build_desired_scalesets(
-        self, configurator_data: ConfiguratorData, template_id: int | None
+        self,
+        configurator_data: ConfiguratorData,
+        template_id: int | None,
+        deferred_provider_names: set[str],
     ) -> list[ScalesetSpec]:
-        """Build the desired scaleset list from all garm-configurator relation units."""
+        """Build the desired scaleset list from all garm-configurator relation units.
+
+        A scaleset whose provider is changing type is left out for this pass so the orphan
+        sweep retires the old one through the backend that created it; it is recreated once
+        the new backend is recorded.
+
+        Args:
+            configurator_data: The aggregated garm-configurator relation data.
+            template_id: The charmed runner template the scalesets reference.
+            deferred_provider_names: Providers whose backend type is changing.
+
+        Returns:
+            The scalesets to reconcile this pass.
+        """
         specs = []
         for relation in configurator_data.relations:
             spec = self._build_scaleset_spec(relation, template_id)
-            if spec is not None:
-                specs.append(spec)
+            if spec is None:
+                continue
+            if spec.provider_name in deferred_provider_names:
+                logger.info(
+                    "Deferring scaleset %s until provider %s finishes its type change",
+                    spec.name,
+                    spec.provider_name,
+                )
+                continue
+            specs.append(spec)
         return specs
 
     @staticmethod
@@ -1085,7 +1335,9 @@ class GarmCharm(paas_charm.go.Charm):
             description=MANAGED_CREDENTIAL_DESCRIPTION,
         )
 
-    def _reconcile_garm_state(self, charm_state: CharmState) -> list[ScaleSet] | None:
+    def _reconcile_garm_state(
+        self, charm_state: CharmState, deferred_provider_names: set[str]
+    ) -> list[ScaleSet] | None:
         """Make GARM match the charm's desired state: its own config, then its resources.
 
         The steps are ordered, not independent: GARM rejects every operational call with
@@ -1097,6 +1349,8 @@ class GarmCharm(paas_charm.go.Charm):
 
         Args:
             charm_state: The charm state read once for this reconcile pass.
+            deferred_provider_names: Providers whose backend type is changing, whose scalesets
+                must not be recreated until the old backend has retired them.
 
         Returns:
             The scalesets GARM still holds after the pass, or None when the pass could not
@@ -1131,12 +1385,14 @@ class GarmCharm(paas_charm.go.Charm):
                 self._build_desired_credentials(charm_state.configurator_data)
             )
             auth_client.set_tools_metadata_url(
-                DEFAULT_GITHUB_ENDPOINT, charm_state.runner_tools_metadata_url
+                DEFAULT_GITHUB_ENDPOINT, charm_state.runner_releases_url
             )
             EntityReconciler(auth_client, agent_mode).reconcile(charm_state.desired_entities)
             template_id = _apply_garm_template(auth_client, charm_state.ssh_debug_connections)
             replacing, surviving_scalesets = ScalesetReconciler(auth_client).reconcile(
-                self._build_desired_scalesets(charm_state.configurator_data, template_id)
+                self._build_desired_scalesets(
+                    charm_state.configurator_data, template_id, deferred_provider_names
+                )
             )
             # A label change recreates the scaleset and drains the old one, which
             # outlives this hook: report progress and let update-status converge it.

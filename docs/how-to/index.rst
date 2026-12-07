@@ -15,3 +15,4 @@ GARM configurator.
    Retrieve GARM admin credentials <retrieve-garm-credentials>
    Put GARM behind HAProxy with TLS termination <garm-haproxy-tls>
    Secure GARM and the GARM configurator <secure-garm>
+   Configure the LXD provider <configure-lxd-provider>

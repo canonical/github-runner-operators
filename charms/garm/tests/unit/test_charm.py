@@ -41,11 +41,15 @@ from charm import (
     GARM_PROVIDERS_SECRET_KEY,
     GARM_SECRETS_LABEL,
     GarmCharm,
+    ProviderRecordError,
+    _parse_provider_record,
 )
 from charm_state import (
     DEBUG_SSH_INTEGRATION_NAME,
     GARM_CONFIGURATOR_RELATION_NAME,
-    RUNNER_TOOLS_METADATA_URL_CONFIG_NAME,
+    PROVIDER_TYPE_LXD,
+    RUNNER_RELEASES_URL_CONFIG_NAME,
+    ProviderConfig,
 )
 from garm_api import GarmApiError, GarmConnectionError
 from github_reconciler import (
@@ -93,6 +97,7 @@ _POSTGRESQL_DATA = {
 }
 
 _PROVIDER_VALUES = {
+    "provider_type": "openstack",
     "openstack_auth_url": "https://ks1.example.com:5000/v3",
     "openstack_username": "admin1",
     "openstack_password": "pass1",
@@ -122,6 +127,32 @@ _SCALESET_UNIT_DATA = {
     "min_idle_runner": "1",
     "repo": "myorg/myrepo",
 }
+
+
+def _lxd_provider_data(**overrides: typing.Any) -> dict[str, str]:
+    """Return LXD provider fields JSON-encoded the way the configurator publishes them."""
+    values = {
+        "provider_type": "lxd",
+        "lxd_api_url": "https://lxd.example.com:8443",
+        "lxd_project_name": "runners",
+        "lxd_secure_boot": True,
+        **overrides,
+    }
+    return {key: json.dumps(value) for key, value in values.items()}
+
+
+def _lxd_provider_unit_data(
+    certificate: Secret, key: Secret, server_certificate: Secret | None = None
+) -> dict[str, str]:
+    """Return LXD provider relation data pointing at the given certificate secrets."""
+    overrides: dict[str, typing.Any] = {
+        "lxd_client_certificate_secret_uri": certificate.id,
+        "lxd_client_key_secret_uri": key.id,
+    }
+    if server_certificate is not None:
+        overrides["lxd_server_certificate_secret_uri"] = server_certificate.id
+    return _lxd_provider_data(**overrides)
+
 
 _TEMPLATE_ID = 99
 _AGENT_VERSION = "v0.1.1"
@@ -316,6 +347,34 @@ def _provider_config(unit_name: str) -> dict[str, str]:
     }
 
 
+def _openstack_provider(
+    unit_name: str = "garm-configurator-0", password: str = "pass"
+) -> ProviderConfig:
+    """Return an OpenStack provider config, as the charm holds it in memory."""
+    return ProviderConfig(
+        unit_name=unit_name,
+        auth_url=_PROVIDER_VALUES["openstack_auth_url"],
+        username=_PROVIDER_VALUES["openstack_username"],
+        password=password,
+        project_name=_PROVIDER_VALUES["openstack_project_name"],
+        user_domain_name=_PROVIDER_VALUES["openstack_user_domain_name"],
+        project_domain_name=_PROVIDER_VALUES["openstack_project_domain_name"],
+        region_name=_PROVIDER_VALUES["openstack_region_name"],
+        network=_PROVIDER_VALUES["openstack_network"],
+    )
+
+
+def _lxd_provider(unit_name: str = "garm-configurator-0") -> ProviderConfig:
+    """Return an LXD provider config, as the charm holds it in memory."""
+    return ProviderConfig(
+        unit_name=unit_name,
+        provider_type=PROVIDER_TYPE_LXD,
+        lxd_api_url="https://lxd.example.com:8443",
+        lxd_client_certificate="client-certificate",
+        lxd_client_key="client-key",
+    )
+
+
 def _configurator_relation(app_name: str) -> Relation:
     """Return a configurator relation publishing one provider and one scaleset."""
     return Relation(
@@ -351,6 +410,15 @@ def _recorded_provider_names(state: State) -> list[str]:
     secret = next(secret for secret in state.secrets if secret.label == GARM_PROVIDERS_LABEL)
     return [
         config["unit_name"]
+        for config in json.loads(secret.latest_content[GARM_PROVIDERS_SECRET_KEY])
+    ]
+
+
+def _recorded_provider_types(state: State) -> list[str]:
+    """Return the provider types the ``garm-providers`` record holds, latest revision."""
+    secret = next(secret for secret in state.secrets if secret.label == GARM_PROVIDERS_LABEL)
+    return [
+        config.get("provider_type", "openstack")
         for config in json.loads(secret.latest_content[GARM_PROVIDERS_SECRET_KEY])
     ]
 
@@ -515,6 +583,133 @@ def test_workload_is_configured_from_relation_data(ctx: Context, garm_api: _Garm
 
     assert container.plan.services[SERVICE_NAME].command == "/usr/local/bin/garm-entrypoint.py"
     assert out.unit_status == ops.ActiveStatus()
+
+
+@pytest.mark.parametrize(
+    "server_certificate, expected_server_certificate",
+    [
+        pytest.param("server-certificate", "server-certificate", id="pinned-server-certificate"),
+        pytest.param(None, "", id="system-trust-store"),
+    ],
+)
+def test_lxd_provider_is_configured_from_relation_data(
+    ctx: Context, garm_api: _GarmApiMocks, server_certificate, expected_server_certificate
+):
+    """
+    arrange: A configurator unit publishing an LXD provider whose certificate secrets are
+        readable, with or without an optional server certificate.
+    act: Run update-status.
+    assert: The workload receives the LXD provider with the certificate contents resolved,
+        so the entrypoint can render the provider config and certificate files. An absent
+        server certificate is published empty, so the entrypoint uses the system trust store
+        instead of refusing the provider.
+    """
+    certificate = Secret(tracked_content={"value": "client-certificate"})
+    key = Secret(tracked_content={"value": "client-key"})
+    server_certificate_secret = (
+        Secret(tracked_content={"value": server_certificate}) if server_certificate else None
+    )
+    unit_data = {
+        **_lxd_provider_unit_data(certificate, key, server_certificate_secret),
+        **_SCALESET_UNIT_DATA,
+        "image_id": "ubuntu:24.04",
+    }
+    secrets = [certificate, key]
+    if server_certificate_secret is not None:
+        secrets.append(server_certificate_secret)
+
+    out = ctx.run(
+        ctx.on.update_status(),
+        _state(configurator_units_data={0: unit_data}, secrets=secrets),
+    )
+
+    (provider,) = json.loads(_service_environment(out)["GARM_PROVIDERS_JSON"])
+    assert provider["provider_type"] == "lxd"
+    assert provider["lxd_api_url"] == "https://lxd.example.com:8443"
+    assert provider["lxd_project_name"] == "runners"
+    assert provider["lxd_secure_boot"] is True
+    assert provider["lxd_client_certificate"] == "client-certificate"
+    assert provider["lxd_client_key"] == "client-key"
+    assert provider["lxd_server_certificate"] == expected_server_certificate
+    assert "auth_url" not in provider
+
+
+@pytest.mark.parametrize(
+    "unreadable_secret, expected_log",
+    [
+        pytest.param(
+            "client",
+            "client certificate or key secret is not readable",
+            id="unreadable-client-secret",
+        ),
+        pytest.param(
+            "server",
+            "server certificate secret is not readable",
+            id="unreadable-server-certificate",
+        ),
+    ],
+)
+def test_lxd_provider_with_unreadable_secret_is_skipped(
+    ctx: Context,
+    garm_api: _GarmApiMocks,
+    caplog: pytest.LogCaptureFixture,
+    unreadable_secret: str,
+    expected_log: str,
+):
+    """
+    arrange: An LXD provider whose client or optional server certificate secret is not
+        readable yet.
+    act: Run update-status.
+    assert: The provider is skipped with a warning naming the unreadable secret, so a
+        secret-grant race is retried on the next relation-changed event rather than the
+        provider being published with missing credentials or falling back to the system trust
+        store when certificate pinning was requested.
+    """
+    certificate = Secret(tracked_content={"value": "client-certificate"})
+    key = Secret(tracked_content={"value": "client-key"})
+    server_certificate = Secret(tracked_content={"value": "server-certificate"})
+    unit_data = {
+        **_lxd_provider_unit_data(certificate, key, server_certificate),
+        **_SCALESET_UNIT_DATA,
+    }
+    # Omitting the secrets from the state is how this simulates a grant that has not landed.
+    secrets = [] if unreadable_secret == "client" else [certificate, key]
+
+    out = ctx.run(
+        ctx.on.update_status(),
+        _state(configurator_units_data={0: unit_data}, secrets=secrets),
+    )
+
+    assert json.loads(_service_environment(out)["GARM_PROVIDERS_JSON"]) == []
+    assert expected_log in caplog.text
+
+
+def test_lxd_provider_creates_a_scaleset_with_the_lxd_image(ctx: Context, garm_api: _GarmApiMocks):
+    """
+    arrange: A configurator unit publishing an LXD provider and a scaleset whose image is an
+        LXD image reference.
+    act: Run update-status.
+    assert: The scaleset is reconciled against the LXD provider with the image reference
+        passed through unchanged, so GARM pulls ubuntu:24.04 from the ubuntu remote.
+    """
+    certificate = Secret(tracked_content={"value": "client-certificate"})
+    key = Secret(tracked_content={"value": "client-key"})
+    unit_data = {
+        **_lxd_provider_unit_data(certificate, key),
+        **_SCALESET_UNIT_DATA,
+        "image_id": "ubuntu:24.04",
+        "labels": "lxd,ubuntu",
+    }
+
+    ctx.run(
+        ctx.on.update_status(),
+        _state(configurator_units_data={0: unit_data}, secrets=[certificate, key]),
+    )
+
+    (spec,) = garm_api.scaleset.return_value.reconcile.call_args.args[0]
+    assert spec.provider_name == "garm-configurator-0"
+    assert spec.image == "ubuntu:24.04"
+    assert spec.labels == ["lxd", "ubuntu"]
 
 
 @pytest.mark.parametrize(
@@ -1236,6 +1431,119 @@ def test_related_configurator_credentials_replace_the_recorded_ones(
     assert providers[0]["password"] == _PROVIDER_VALUES["openstack_password"]
 
 
+def test_provider_type_change_drains_the_old_backend_before_switching(
+    ctx: Context, garm_api: _GarmApiMocks, caplog: pytest.LogCaptureFixture
+):
+    """
+    arrange: A configurator that previously published OpenStack now publishes LXD under the
+        same provider name, while GARM still holds the scaleset the OpenStack backend created.
+    act: Reconcile with that scaleset live, then once GARM no longer holds it, then once more.
+    assert: The old backend stays published and the scaleset is not recreated until the old
+        backend has retired it; only then is the new backend recorded, and the following hook
+        publishes it and recreates the scaleset. Switching the backend first would send the
+        old scaleset's teardown to LXD and orphan the OpenStack VM.
+    """
+    certificate = Secret(tracked_content={"value": "client-certificate"})
+    key = Secret(tracked_content={"value": "client-key"})
+    unit_data = {
+        **_lxd_provider_unit_data(certificate, key),
+        **_SCALESET_UNIT_DATA,
+        "image_id": "ubuntu:24.04",
+    }
+    state = _state(
+        configurator_units_data={0: unit_data},
+        secrets=[certificate, key],
+        recorded_providers=[_provider_config("garm-configurator-0")],
+    )
+    garm_api.scaleset.return_value.reconcile.return_value = (
+        [],
+        [_held_scaleset("garm-configurator-0")],
+    )
+
+    with caplog.at_level(logging.INFO):
+        draining = ctx.run(ctx.on.update_status(), state)
+
+    (old_provider,) = json.loads(_service_environment(draining)["GARM_PROVIDERS_JSON"])
+    assert old_provider["provider_type"] == "openstack"
+    assert old_provider["password"] == _PROVIDER_VALUES["openstack_password"]
+    assert garm_api.scaleset.return_value.reconcile.call_args.args[0] == []
+    assert "Deferring scaleset my-scaleset" in caplog.text
+    assert _recorded_provider_types(draining) == ["openstack"]
+
+    garm_api.scaleset.return_value.reconcile.return_value = ([], [])
+
+    with caplog.at_level(logging.INFO):
+        settled = ctx.run(ctx.on.update_status(), draining)
+
+    (still_old,) = json.loads(_service_environment(settled)["GARM_PROVIDERS_JSON"])
+    assert still_old["provider_type"] == "openstack"
+    assert _recorded_provider_types(settled) == ["lxd"]
+    assert "Provider type change converged" in caplog.text
+
+    garm_api.scaleset.return_value.reconcile.reset_mock()
+    switched = ctx.run(ctx.on.update_status(), settled)
+
+    (new_provider,) = json.loads(_service_environment(switched)["GARM_PROVIDERS_JSON"])
+    assert new_provider["provider_type"] == "lxd"
+    assert new_provider["lxd_api_url"] == "https://lxd.example.com:8443"
+    (spec,) = garm_api.scaleset.return_value.reconcile.call_args.args[0]
+    assert spec.provider_name == "garm-configurator-0"
+    assert spec.image == "ubuntu:24.04"
+
+
+def test_provider_type_transitions_only_match_a_provider_both_recorded_and_related():
+    """
+    arrange: A recorded OpenStack provider, related again as LXD, and a provider that is not
+        recorded at all.
+    act: Compute the provider-type transitions.
+    assert: Only the provider whose type actually changed is a transition, so a fresh provider
+        or a same-type rotation keeps the ordinary relation-wins path.
+    """
+    old = _openstack_provider()
+    new = _lxd_provider()
+
+    assert GarmCharm._provider_type_transitions([new], {old.unit_name: old}) == {old.unit_name}
+    assert GarmCharm._provider_type_transitions([new], {}) == set()
+    assert GarmCharm._provider_type_transitions([old], {old.unit_name: old}) == set()
+
+
+def test_published_providers_keeps_the_recorded_backend_during_a_transition():
+    """
+    arrange: A recorded OpenStack provider and a related LXD provider under the same name,
+        both with and without the type change being flagged.
+    act: Compute the published provider set.
+    assert: A transition keeps the recorded backend, while an ordinary update lets the
+        relation win so a rotated password still reaches GARM.
+    """
+    old = _openstack_provider(password="old-password")
+    new = _lxd_provider()
+
+    (kept,) = GarmCharm._published_providers([new], {old.unit_name: old}, {old.unit_name})
+    (rotated,) = GarmCharm._published_providers([new], {old.unit_name: old}, set())
+
+    assert kept is old
+    assert rotated is new
+
+
+def test_settle_provider_transitions_waits_for_the_old_scalesets():
+    """
+    arrange: A provider changing from OpenStack to LXD, with a live scaleset still naming it,
+        with none naming it, and with the live scalesets unknown.
+    act: Settle the transitions for each case.
+    assert: The old backend is kept while the scaleset is live or its state is unknown, and
+        the new backend is recorded only once GARM holds no scaleset that names it.
+    """
+    old = _openstack_provider()
+    new = _lxd_provider()
+    transitioning = {old.unit_name}
+
+    assert GarmCharm._settle_provider_transitions(
+        [old], [new], transitioning, [_held_scaleset(old.unit_name)]
+    ) == [old]
+    assert GarmCharm._settle_provider_transitions([old], [new], transitioning, []) == [new]
+    assert GarmCharm._settle_provider_transitions([old], [new], transitioning, None) == [old]
+
+
 def test_incomplete_related_provider_blocks_the_update(ctx: Context, garm_api: _GarmApiMocks):
     """
     arrange: A configurator publishes its provider with an empty password, as when its
@@ -1264,14 +1572,14 @@ def test_incomplete_related_provider_blocks_the_update(ctx: Context, garm_api: _
 
 def test_invalid_configurator_relation_blocks_the_update(ctx: Context, garm_api: _GarmApiMocks):
     """
-    arrange: A configurator unit whose provider payload omits the required auth URL, as when
-        it has not finished publishing.
+    arrange: A configurator unit whose provider payload is not valid JSON, as when it has not
+        finished publishing.
     act: Reconcile.
     assert: The unit blocks on the invalid relation and nothing is applied, so a partial
         provider is never rendered and its scalesets are not pruned.
     """
     provider_data = _provider_data()
-    provider_data.pop("openstack_auth_url")
+    provider_data["openstack_auth_url"] = "not-json"
     state = _state(
         configurator_units_data={0: {**provider_data, **_SCALESET_UNIT_DATA}},
         recorded_providers=[_provider_config("garm-configurator-0")],
@@ -1367,6 +1675,19 @@ def test_unrebuildable_provider_is_reported(
 
     assert "no longer published and cannot be rebuilt" in caplog.text
     assert "vanished-configurator-0" in caplog.text
+
+
+def test_unknown_provider_type_is_named():
+    """
+    arrange: A recorded provider names a provider type the charm does not know.
+    act: Parse the record.
+    assert: The error names the offending type, so a hand-edited or stale record is easy to
+        debug without inspecting the raw secret.
+    """
+    record = json.dumps([{"unit_name": "garm-configurator-0", "provider_type": "bogus"}])
+
+    with pytest.raises(ProviderRecordError, match="unknown provider type: 'bogus'"):
+        _parse_provider_record(record, "the GARM provider record")
 
 
 def test_unreadable_record_fails_the_hook(ctx: Context, garm_api: _GarmApiMocks):
@@ -1732,18 +2053,18 @@ def test_reconcilers_run_in_dependency_order(ctx: Context, garm_api: _GarmApiMoc
             id="default",
         ),
         pytest.param(
-            {RUNNER_TOOLS_METADATA_URL_CONFIG_NAME: " https://example.com/releases\n"},
+            {RUNNER_RELEASES_URL_CONFIG_NAME: " https://example.com/releases\n"},
             "https://example.com/releases",
             id="custom",
         ),
-        pytest.param({RUNNER_TOOLS_METADATA_URL_CONFIG_NAME: ""}, "", id="unset"),
+        pytest.param({RUNNER_RELEASES_URL_CONFIG_NAME: ""}, "", id="unset"),
     ],
 )
-def test_runner_tools_metadata_url_reaches_the_github_endpoint(
+def test_runner_releases_url_reaches_the_github_endpoint(
     ctx: Context, garm_api: _GarmApiMocks, config: dict[str, str], expected_url: str
 ):
     """
-    arrange: A ready charm whose runner-tools-metadata-url is left at its default, set with
+    arrange: A ready charm whose runner-releases-url is left at its default, set with
         stray whitespace, or emptied.
     act: Run update-status.
     assert: The github.com endpoint is reconciled to the stripped URL. The default points at
@@ -1768,22 +2089,22 @@ def test_runner_tools_metadata_url_reaches_the_github_endpoint(
     ],
     ids=["no-scheme", "not-http", "malformed-host", "invalid-port"],
 )
-def test_invalid_runner_tools_metadata_url_blocks_the_update(
+def test_invalid_runner_releases_url_blocks_the_update(
     ctx: Context, garm_api: _GarmApiMocks, url: str
 ):
     """
-    arrange: A ready charm whose runner-tools-metadata-url is not an http(s) URL, which GARM
+    arrange: A ready charm whose runner-releases-url is not an http(s) URL, which GARM
         would reject.
     act: Run update-status.
     assert: The unit blocks naming the option and nothing is applied, so the operator sees
         the mistake instead of a generic GARM sync failure.
     """
     out = ctx.run(
-        ctx.on.update_status(), _state(config={RUNNER_TOOLS_METADATA_URL_CONFIG_NAME: url})
+        ctx.on.update_status(), _state(config={RUNNER_RELEASES_URL_CONFIG_NAME: url})
     )
 
     assert isinstance(out.unit_status, ops.BlockedStatus)
-    assert out.unit_status.message.startswith(f"Invalid {RUNNER_TOOLS_METADATA_URL_CONFIG_NAME}:")
+    assert out.unit_status.message.startswith(f"Invalid {RUNNER_RELEASES_URL_CONFIG_NAME}:")
     assert "garm-command" not in out.get_container(CONTAINER_NAME).layers
     garm_api.auth.from_login.assert_not_called()
 
