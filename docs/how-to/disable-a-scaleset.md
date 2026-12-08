@@ -15,20 +15,32 @@ GARM.
 
 ## What disabling does
 
-Setting the `enabled` option to `false` makes the `garm` charm disable the
-scale set in GARM:
+Setting the `enabled` option to `false` makes the `garm` charm hold the scale
+set at zero capacity in GARM:
 
-- GitHub Actions stops routing new jobs to the scale set. GARM closes the
-  scale set's GitHub message session, which is what GitHub uses to assign jobs.
+- The scale set's runner counts are set to 0 — `min-idle-runner` and
+  `max-runners` both go to zero — while the scale set stays enabled in GARM.
+  GARM's listener keeps polling GitHub with a capacity of 0, and that is what
+  stops GitHub Actions from routing new jobs to the scale set. A scale set
+  simply disabled in GARM closes its message session instead, and GitHub still
+  dispatches a fraction of jobs to a scale set with no session; each such job
+  waits about five minutes before another scale set with the same labels picks
+  it up.
 - GARM stops launching new runners for the scale set.
-- Idle runners are reaped down to the configured `min-idle-runner` count (0 by
-  default), so a scale set disabled with a nonzero minimum keeps those runners
-  standing. Runners that are mid-job are left to finish.
+- Idle runners are reaped, because the scale-down target is zero. Runners that
+  are mid-job are left to finish.
 
 The scale set's configuration — labels, capacity, image, and registration — is
-kept, so re-enabling restores it with its configured capacity. The runner
-counts held by GARM are not changed by disabling: GARM stops scaling the scale
-set up, and its scale-down only reaps idle runners, as above.
+kept, so re-enabling restores its configured counts, and jobs that were
+waiting are delivered again within about a second.
+
+```{note}
+Why the scale set stays enabled: zero capacity is the only shape that stops
+GitHub routing, and zeroing both runner counts is what the feature asks for.
+GARM rejects `max-runners=0` on create, so a scale set created while disabled
+is created disabled with its configured counts, and the next reconcile moves
+it to zero capacity.
+```
 
 ## Disable a scale set
 
@@ -37,7 +49,8 @@ juju config garm-configurator enabled=false
 ```
 
 The configurator republishes its configuration and the `garm` charm converges
-on the next reconcile. The scale set status in GARM shows `enabled: false`.
+on the next reconcile. The configurator unit status names the disabled scale
+set, and the scale set in GARM shows both runner counts at 0.
 
 ## Re-enable a scale set
 
@@ -45,8 +58,8 @@ on the next reconcile. The scale set status in GARM shows `enabled: false`.
 juju config garm-configurator enabled=true
 ```
 
-GARM reopens the scale set's GitHub message session, and new jobs are routed to
-it again.
+GARM restores the scale set's configured counts, and new jobs are routed to it
+again.
 
 ## Verify
 

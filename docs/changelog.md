@@ -10,7 +10,7 @@ Each revision is versioned by the date of the revision.
 
 ## 2026-12-07
 
-- `garm-configurator`: add the `enabled` option (default `true`). Setting it to `false` disables the scale set in GARM: GitHub Actions stops routing new jobs to it, GARM stops launching runners, and idle runners are reaped down to the configured `min-idle-runner` (0 by default) while runners mid-job finish. The configuration is kept, so `true` re-enables it. Upgrade `garm` before `garm-configurator`.
+- `garm-configurator`: add the `enabled` option (default `true`). Setting it to `false` holds the scale set at zero runner capacity in GARM: its listener keeps polling with capacity 0, so GitHub Actions stops routing new jobs to it, idle runners are reaped, and runners mid-job finish. The configuration is kept, so `true` restores it. Upgrade `garm` before `garm-configurator`.
 
 ## 2026-12-04
 

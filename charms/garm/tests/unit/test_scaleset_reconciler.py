@@ -544,8 +544,9 @@ def test_create_while_disabled_carries_enabled_false():
     arrange: FakeGarmClient with the provider registered and no existing scalesets.
     act: Reconcile a disabled desired spec.
     assert: The scaleset is created disabled, keeping its configured counts: GARM rejects
-        max_runners=0 on create, and a disabled scaleset launches no runners whatever the
-        counts say.
+        max_runners=0 on create, so the zero-capacity shape is only reachable on update.
+        The next reconcile moves it to enabled with zeroed counts (see
+        test_a_scaleset_created_disabled_moves_to_zero_capacity_on_the_next_pass).
     """
     client = FakeGarmClient(providers=["openstack-demo"], scalesets=[])
 
@@ -559,14 +560,40 @@ def test_create_while_disabled_carries_enabled_false():
     assert client.deleted == []
 
 
+def test_a_scaleset_created_disabled_moves_to_zero_capacity_on_the_next_pass():
+    """
+    arrange: A scaleset created while disabled on an earlier pass: GARM holds it with no
+        `enabled` key and its configured counts, because create rejects max_runners=0.
+    act: Reconcile the disabled spec again.
+    assert: One update moves it to the shape a disable converges to: enabled with zeroed
+        counts, so its listener polls at capacity zero and GitHub routes no jobs to it.
+    """
+    client = FakeGarmClient(
+        providers=["openstack-demo"],
+        scalesets=[_existing_scaleset(enabled=False)],
+    )
+
+    _reconcile(client, [_spec(enabled=False)])
+
+    assert client.created == []
+    assert len(client.updated) == 1
+    scaleset_id, params = client.updated[0]
+    assert scaleset_id == 1
+    assert params.enabled is True
+    assert params.min_idle_runners == 0
+    assert params.max_runners == 0
+
+
 def test_update_disables_the_scaleset_when_the_spec_is_disabled():
     """
     arrange: An existing enabled scaleset that matches the spec in every field but the
         enabled flag.
     act: Reconcile the disabled spec.
-    assert: One update flips enabled to false and leaves the runner counts at the spec's
-        configured values: GARM itself stops scaling a disabled scaleset, so the charm
-        passes the counts through instead of zeroing them.
+    assert: One update zeroes the counts and keeps the scaleset enabled: the disable
+        converges by capacity, not by GARM's flag. A disabled scaleset closes its
+        listener session, and GitHub still dispatches a fraction of jobs to a scaleset
+        with no session — each behind a ~300 s hold — while an enabled scaleset whose
+        listener polls at capacity zero is assigned none.
     """
     client = FakeGarmClient(
         providers=["openstack-demo"],
@@ -579,22 +606,23 @@ def test_update_disables_the_scaleset_when_the_spec_is_disabled():
     assert len(client.updated) == 1
     scaleset_id, params = client.updated[0]
     assert scaleset_id == 1
-    assert params.enabled is False
-    assert params.min_idle_runners == 2
-    assert params.max_runners == 5
+    assert params.enabled is True
+    assert params.min_idle_runners == 0
+    assert params.max_runners == 0
 
 
 def test_no_update_when_disabled_scaleset_already_matches_the_spec():
     """
-    arrange: An existing disabled scaleset that matches the disabled spec in every other
-        field. GARM reads a disabled scaleset back with no `enabled` key at all.
+    arrange: An existing scaleset that matches the disabled spec's converged shape:
+        enabled, with both counts zero. GARM tags the counts `omitempty`, so a
+        zero-capacity scaleset reads back with the keys absent entirely.
     act: Reconcile the disabled spec again.
     assert: No update is issued: a converged disabled scaleset is a no-op, not a
-        re-disable on every pass.
+        re-zeroing on every pass.
     """
     client = FakeGarmClient(
         providers=["openstack-demo"],
-        scalesets=[_existing_scaleset(enabled=False)],
+        scalesets=[_existing_scaleset(max_runners=None, min_idle_runners=None)],
     )
 
     _reconcile(client, [_spec(enabled=False)])
@@ -2184,8 +2212,8 @@ def test_a_disabled_replacement_lets_the_predecessor_retire_at_once():
         new labels and a disabled scaleset.
     act: Reconcile.
     assert: The disabled replacement is created and the predecessor is disabled in the same
-        pass: a disabled replacement never opens a listener session, so there are no shared
-        labels to hand over and the predecessor can retire at once.
+        pass: a disabled replacement runs at capacity zero and never accepts jobs, so there
+        are no shared labels to hand over and the predecessor can retire at once.
     """
     client = FakeGarmClient(
         providers=["openstack-demo"],
