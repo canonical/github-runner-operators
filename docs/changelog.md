@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-08
+
+- `garm`: the GARM Grafana dashboard now only shows metrics from `garm` charm deployments, whatever their application name, so its panels no longer include matching metrics from other charms.
+
 ## 2026-12-07
 
 - `garm`: support GARM runners on riscv64. The rock now ships garm-agent for riscv64, so these runners can use agent mode, and bumps `garm-provider-lxd` to v0.1.6, which accepts ppc64le, s390x and riscv64 instances. GitHub publishes no riscv64 runner binaries; GARM takes them from the default `runner-releases-url`, whose riscv64 build is experimental and self-contained, so runner images need no extra runtime.
