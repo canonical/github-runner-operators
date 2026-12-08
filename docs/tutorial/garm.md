@@ -25,6 +25,7 @@ same deployment to experiment with self-hosted runners.
 1. Install and initialize LXD, Juju, and Canonical Kubernetes.
 1. Create a GitHub App.
 1. Deploy GARM, PostgreSQL, and an ingress.
+1. Build a cached runner image.
 1. Deploy and configure an LXD-backed scale set.
 1. Watch GARM create and register a runner virtual machine.
 1. Run a workflow job on the runner.
@@ -311,6 +312,61 @@ Each command prints the secret URI, which the shell variables capture. Keep usin
 for the rest of the tutorial, so that the secret variables and `HOST_IP` are still set. Otherwise,
 paste the URIs into the configuration command below and set `HOST_IP` again.
 
+### Build a cached runner image
+
+```{caution}
+The stock `ubuntu:24.04` image does not include the GitHub Actions runner. GARM's runner install
+script treats an existing `/home/runner/actions-runner` directory as a cached runner and skips the
+download. When the agent has already created that directory, the runner never starts. Until the
+install path handles that case, build an image with the runner cached at that path and use its
+alias as the `image` value.
+```
+
+Launch a temporary virtual machine and install the GitHub Actions runner in it:
+
+```bash
+lxc launch ubuntu:24.04 garm-runner-image --vm
+
+cat >~/garm-tutorial/build-runner-image.sh <<'EOF'
+#!/bin/bash
+set -euo pipefail
+
+id runner >/dev/null 2>&1 || useradd --create-home --shell /bin/bash runner
+
+mkdir -p /home/runner/actions-runner
+cd /home/runner/actions-runner
+
+curl --retry 5 --retry-delay 5 --retry-connrefused --fail -L \
+  -o runner.tar.gz \
+  https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz
+tar xf runner.tar.gz
+rm runner.tar.gz
+
+./bin/installdependencies.sh
+
+chown -R runner:runner /home/runner/actions-runner
+EOF
+
+until lxc exec garm-runner-image -- true 2>/dev/null; do
+  sleep 5
+done
+
+lxc file push ~/garm-tutorial/build-runner-image.sh \
+  garm-runner-image/root/build-runner-image.sh
+lxc exec garm-runner-image -- bash /root/build-runner-image.sh
+```
+
+The version `2.338.2` is a pinned runner release. Replace it with a newer release if you prefer,
+but rebuild the image when you do.
+
+Stop the temporary virtual machine, publish it as an image, and remove the temporary machine:
+
+```bash
+lxc stop garm-runner-image
+lxc publish garm-runner-image --alias garm-runner-24.04
+lxc delete garm-runner-image
+```
+
 ### Configure the scale set
 
 Configure the configurator. Replace every value written in angle brackets with your own — the app
@@ -331,7 +387,7 @@ juju config garm-configurator \
   name="tutorial-scaleset" \
   flavor="default" \
   os-arch="amd64" \
-  image="ubuntu:24.04" \
+  image="garm-runner-24.04" \
   min-idle-runner=1 \
   max-runner=1 \
   enable-shell=false \
@@ -352,7 +408,7 @@ The values that select the LXD provider are:
 The scale set options also apply:
 
 - `flavor` is the name of an existing LXD profile. `default` uses the built-in profile.
-- `image` is an LXD image reference. `ubuntu:24.04` is pulled from the Ubuntu image catalogue.
+- `image` is the alias of the cached runner image built in the previous step.
 - `os-arch` must match the image architecture.
 - `min-idle-runner=1` makes GARM create a runner before any job arrives.
 - `max-runner=1` limits the scale set to one runner.

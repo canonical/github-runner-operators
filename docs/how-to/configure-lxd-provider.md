@@ -38,6 +38,9 @@ to an LXD image remote, which the charm does not do.
   cluster that runs GARM.
 - An existing LXD project and profile for the runners. The built-in ``default``
   project and ``default`` profile are sufficient to start.
+- An LXD image with the GitHub Actions runner cached at
+  ``/home/runner/actions-runner``. Stock Ubuntu images do not include the runner;
+  the {ref}`deployment tutorial <tutorial_garm>` shows how to build one.
 - A GitHub App ID, installation ID, and private key. The GitHub App must be
   installed on the organization or repository that will own the scale set.
 - Permission to change Juju configuration and create Juju secrets.
@@ -125,6 +128,13 @@ Skip ``SRV`` when the LXD server certificate is publicly trusted.
 
 ## Configure the configurator
 
+```{note}
+GARM's runner install script treats an existing ``/home/runner/actions-runner``
+directory as a cached runner and skips the download. Stock images do not include
+the GitHub Actions runner, so use an image with the runner cached at that path.
+The {ref}`deployment tutorial <tutorial_garm>` shows how to build one.
+```
+
 Set the LXD provider options and the scale set fields. The following example
 creates an organization-level scale set. Use ``repo`` instead of ``org`` for a
 repository-level scale set:
@@ -144,7 +154,7 @@ juju config garm-configurator \
   name=garm-lxd-runners \
   flavor=default \
   os-arch=amd64 \
-  image=ubuntu:24.04 \
+  image=garm-runner-24.04 \
   min-idle-runner=1 \
   max-runner=5 \
   labels=lxd,ubuntu \
@@ -168,8 +178,9 @@ The scale set options also apply:
 
 - ``flavor`` is the name of an existing LXD profile in the project. Use
   ``default`` for the built-in profile.
-- ``image`` is an LXD image reference: ``ubuntu:24.04`` from the default
-  ``ubuntu`` simplestreams remote, a local image alias, or an image fingerprint.
+- ``image`` is the alias of an image with the GitHub Actions runner cached at
+  ``/home/runner/actions-runner``. The alias must exist on the LXD server. An
+  image fingerprint also works.
 - ``os-arch`` must match the image architecture, for example ``amd64``.
 - ``min-idle-runner`` and ``max-runner`` control the number of runners.
 
