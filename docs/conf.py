@@ -291,4 +291,5 @@ intersphinx_mapping = {
         "https://sphinxcontrib-mermaid-demo.readthedocs.io/en/latest",
         None,
     ),
+    "dns-charms": ("https://canonical.com/juju/docs/dns-charms/latest/", None),
 }

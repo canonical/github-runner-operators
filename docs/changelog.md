@@ -8,8 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-08
+
+- `garm`: the GARM Grafana dashboard now only shows metrics from `garm` charm deployments, whatever their application name, so its panels no longer include matching metrics from other charms.
+
 ## 2026-12-07
 
+- `garm`: support GARM runners on riscv64. The rock now ships garm-agent for riscv64, so these runners can use agent mode, and bumps `garm-provider-lxd` to v0.1.6, which accepts ppc64le, s390x and riscv64 instances. GitHub publishes no riscv64 runner binaries; GARM takes them from the default `runner-releases-url`, whose riscv64 build is experimental and self-contained, so runner images need no extra runtime.
 - `garm-configurator`: add the `enabled` option (default `true`). Setting it to `false` holds the scale set at zero runner capacity in GARM: its listener keeps polling with capacity 0, so GitHub Actions stops routing new jobs to it, idle runners are reaped, and runners mid-job finish. The configuration is kept, so `true` restores it. Upgrade `garm` before `garm-configurator`.
 
 ## 2026-12-04
@@ -19,6 +24,10 @@ Each revision is versioned by the date of the revision.
 ## 2026-12-02
 
 - `garm`: ship a GARM Grafana dashboard through the `grafana-dashboard` relation. It shows runner status, job status, active and new instances per provider, and runner and GitHub error rates, filtered by the Juju model, application and unit.
+
+## 2026-11-27
+
+- `docs`: add a how-to guide for putting GARM behind HAProxy with TLS termination, restricted metrics access, and a cross-model ingress relation.
 
 ## 2026-11-25
 
