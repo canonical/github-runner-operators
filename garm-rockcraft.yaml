@@ -79,9 +79,10 @@ parts:
     source: https://github.com/cloudbase/garm-provider-lxd
     source-type: git
     # renovate: datasource=github-releases depName=cloudbase/garm-provider-lxd
-    source-tag: v0.1.5
+    source-tag: v0.1.6
     build-snaps:
-      - go/1.26/stable
+      # v0.1.6 requires Go 1.27.
+      - go/1.27/stable
     build-environment:
       - GOTOOLCHAIN: local
       # Static, pure-Go binary for the same reason as garm-provider-openstack:
@@ -89,10 +90,6 @@ parts:
       - CGO_ENABLED: "0"
     override-build: |
       cd "$CRAFT_PART_SRC"
-      # v0.1.5 is unpatched; upstream main also changes the LXD SDK.
-      go get golang.org/x/crypto@v0.57.0
-      go mod tidy
-      go mod vendor
       go build -o bin/garm-provider-lxd .
       mkdir -p "$CRAFT_PART_INSTALL/usr/local/bin"
       cp bin/garm-provider-lxd "$CRAFT_PART_INSTALL/usr/local/bin/"
@@ -116,7 +113,7 @@ parts:
       go mod tidy
       go mod vendor
       AGENT_DIR="$CRAFT_PART_INSTALL/opt/garm-agent"
-      ARCHES="amd64 arm64 arm ppc64le s390x"
+      ARCHES="amd64 arm64 arm ppc64le s390x riscv64"
       for arch in $ARCHES; do
         GOOS=linux GOARCH="$arch" go build \
           -ldflags "-s -w -X github.com/cloudbase/garm-agent/cmd.Version=${VERSION}" \
