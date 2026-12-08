@@ -183,11 +183,11 @@ config:
       type: boolean
       default: true
       description: |
-        Whether the scaleset is enabled. Set to false to disable the scaleset in GARM:
-        GitHub Actions stops routing new jobs to it, and GARM stops launching runners;
-        idle runners are reaped down to the configured min-idle-runner count (0 by
-        default) while runners mid-job finish. The scaleset's configuration is kept,
-        so setting the option back to true re-enables it with its configured capacity.
+        Whether the scaleset is active. Set to false to hold the scaleset at zero runner
+        capacity in GARM: its listener keeps polling with capacity 0, so GitHub Actions
+        stops routing new jobs to it, GARM launches no runners, and idle runners are
+        reaped while runners mid-job finish. The scaleset's configuration is kept, so
+        setting the option back to true restores its configured capacity.
     pre-install-scripts:
       type: string
       description: |
