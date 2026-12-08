@@ -21,10 +21,10 @@ release. LXD 5.21 and earlier fail with
 ```
 
 ```{note}
-RISC-V runners are not supported in this revision. The virtual machine support
-this guide relies on requires LXD 6.7, and RISC-V currently has only LXD 5 as a
-stable release. Supporting RISC-V also needs runner images built and published
-to an LXD image remote, which the charm does not do.
+For RISC-V runners, the LXD server must run on RISC-V hardware. RISC-V has no
+stable LXD 6.7 or later release yet; the ``lxd`` snap ships one for RISC-V only
+in the ``latest/edge`` and ``6/edge`` channels. Ubuntu images such as
+``ubuntu:24.04`` are available for RISC-V from the default ``ubuntu`` remote.
 ```
 
 ## What you'll need
@@ -169,7 +169,10 @@ The scale set options also apply:
   ``default`` for the built-in profile.
 - ``image`` is an LXD image reference: ``ubuntu:24.04`` from the default
   ``ubuntu`` simplestreams remote, a local image alias, or an image fingerprint.
-- ``os-arch`` must match the image architecture, for example ``amd64``.
+- ``os-arch`` must match the image architecture: ``amd64``, ``arm64``,
+  ``arm``, ``ppc64le``, ``s390x`` or ``riscv64``. RISC-V virtual machines have
+  no secure boot firmware, so keep ``lxd-secure-boot`` disabled for
+  ``riscv64``.
 - ``min-idle-runner`` and ``max-runner`` control the number of runners.
 
 ## Integrate the configurator with GARM
