@@ -30,9 +30,10 @@ to an LXD image remote, which the charm does not do.
 ## What you'll need
 
 - A ``garm`` application deployed with PostgreSQL and a newly deployed,
-  unconfigured ``garm-configurator`` application. Use the
-  {ref}`deployment tutorial <tutorial_garm>` for GARM and PostgreSQL only;
-  do not reuse its OpenStack-configured configurator.
+  unconfigured ``garm-configurator`` application. The
+  {ref}`deployment tutorial <tutorial_garm>` deploys a local LXD-backed scale
+  set. For a remote LXD server, deploy a separate configurator for the new scale
+  set rather than reusing the one it configured.
 - An LXD server running 6.7 or later, reachable over HTTPS from the Kubernetes
   cluster that runs GARM.
 - An existing LXD project and profile for the runners. The built-in ``default``

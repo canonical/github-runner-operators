@@ -1,7 +1,7 @@
 ---
 myst:
   html_meta:
-    "description lang=en": "A step-by-step tutorial for deploying the GARM charm for the first time."
+    "description lang=en": "A step-by-step tutorial for deploying the GARM charm and spawning LXD runners for the first time."
 ---
 
 (tutorial_garm)=
@@ -12,57 +12,150 @@ GARM (GitHub Actions Runner Manager) deploys and manages self-hosted GitHub Acti
 GARM charm runs GARM on Kubernetes, backed by PostgreSQL, and takes its runner configuration from
 the GARM configurator charm.
 
-In this tutorial you'll deploy GARM, connect it to a repository of your own through a GitHub App, and
-watch it register a runner scale set with GitHub.
+GARM supports the OpenStack and LXD providers. This tutorial uses the LXD provider, which creates
+runners as virtual machines on a local LXD server. LXD can run alongside GARM on the same
+workstation, so you can spawn real runners without setting up an OpenStack cloud.
 
-Runners themselves are created on an OpenStack cloud. Setting up an OpenStack cloud, and building a
-runner image for it, is a substantial task in its own right, so this tutorial uses placeholder
-OpenStack values and an image reference. Everything up to and including the scale set registration
-on GitHub is real: the last section explains exactly which values you would change to make runners
-boot.
-
-This tutorial uses OpenStack. To use LXD virtual machine runners instead, see
-{ref}`how_to_configure_lxd_provider`.
+In this tutorial you will deploy GARM, connect it to a repository of your own through a GitHub App,
+watch it boot a runner virtual machine, and run a workflow job on that runner. You can then use the
+same deployment to experiment with self-hosted runners.
 
 ## What you'll do
 
-1. Deploy GARM and PostgreSQL, and integrate them.
-1. Deploy the GARM configurator and configure a scale set.
-1. Integrate the configurator with GARM.
-1. Verify that the scale set is registered with GitHub.
+1. Install and initialize LXD, Juju, and Canonical Kubernetes.
+1. Create a GitHub App.
+1. Deploy GARM, PostgreSQL, and an ingress.
+1. Deploy and configure an LXD-backed scale set.
+1. Watch GARM create and register a runner virtual machine.
+1. Run a workflow job on the runner.
 1. Clean up the environment.
 
 ## What you'll need
 
-- A workstation, such as a laptop, with an AMD64 architecture, at least 4 CPU cores, 8 GB of
-  RAM, and 50 GB of disk space.
+- An AMD64 workstation running Ubuntu 24.04 LTS, with hardware virtualization enabled, at least 4 CPU
+  cores, 8 GB of RAM, and 50 GB of disk space. LXD runners are virtual machines, so the machine
+  must provide `/dev/kvm`.
 - A GitHub repository that you administer. The tutorial registers a runner scale set on it. A
   scratch repository is a good choice.
 - Permission to create a GitHub App in your account or organization.
-
-You do *not* need an OpenStack cloud for this tutorial.
+- Internet access to download the LXD image, the charms, and the GitHub Actions runner.
 
 ```{tip}
-You can use Multipass to create an isolated environment:
+On a Linux host, you can use Multipass to create an isolated environment:
 
     multipass launch 24.04 --name garm-tutorial-vm --cpus 4 --memory 8G --disk 50G
     multipass shell garm-tutorial-vm
+
+Nested virtualization is enabled by default on Ubuntu hosts, so LXD can create virtual machines
+inside the Multipass VM. It is not available on macOS or Windows, so use a Linux machine there.
 ```
+
+### Install and initialize LXD
+
+LXD creates the runner virtual machines. GARM requires LXD 6.7 or later, because the provider uses
+the `boot.mode` instance option that LXD added for virtual machines in that release.
+
+If LXD is already installed, refresh it to the current release. Otherwise install it:
+
+```bash
+sudo snap refresh lxd --channel=latest/stable || sudo snap install lxd --channel=latest/stable
+```
+
+Verify the version:
+
+```bash
+lxd --version
+```
+
+The output must be 6.7 or later, for example:
+
+```{terminal}
+:output-only:
+
+6.10.3
+```
+
+Initialize LXD. Skip this command if LXD is already initialized:
+
+```bash
+sudo lxd init --auto
+```
+
+Add your user to the `lxd` group so that the `lxc` commands work without `sudo`, then start a shell
+with the new group membership:
+
+```bash
+sudo usermod -aG lxd "$USER"
+newgrp lxd
+```
+
+Check that the machine can run virtual machines:
+
+```bash
+sudo apt install -y cpu-checker
+kvm-ok
+```
+
+The command must report that KVM acceleration can be used:
+
+```{terminal}
+:output-only:
+
+INFO: /dev/kvm exists
+KVM acceleration can be used
+```
+
+If it does not, LXD cannot create virtual machines on this machine. Enable hardware virtualization
+in the firmware, or run the tutorial on a machine that provides it.
 
 ### Install Juju and Canonical Kubernetes
 
-This tutorial requires Juju 3 and Canonical Kubernetes. Use
-[Concierge](https://github.com/canonical/concierge) to install and configure both:
+GARM runs on Canonical Kubernetes. It also needs an ingress address that the runner virtual machine
+can reach: GARM derives its callback and metadata URLs from its ingress URL, and the in-cluster
+service address is not reachable from a runner.
+
+[Concierge](https://github.com/canonical/concierge) installs and configures Juju and Canonical
+Kubernetes. Create a Concierge configuration that pins the load balancer to this machine's address:
+
+```bash
+HOST_IP=$(ip route get 1.1.1.1 | grep -oP 'src \K\S+')
+
+cat <<EOF >concierge.yaml
+juju:
+  channel: 3.6/stable
+providers:
+  k8s:
+    enable: true
+    bootstrap: true
+    channel: 1.34-classic/stable
+    features:
+      local-storage:
+        enabled: "true"
+      load-balancer:
+        cidrs: "$HOST_IP/32"
+        l2-mode: "true"
+EOF
+```
+
+The `cidrs` value gives the ingress the workstation's own address. The runner virtual machines
+reach that address through the host, and GARM advertises it in the runner configuration. Use a
+static address for the tutorial: `HOST_IP` is also the LXD API address and the address in the
+certificate GARM pins. If the address changes, update the Concierge configuration, bootstrap the
+cluster again, and update LXD and the configurator as well.
+
+Install Concierge and apply the configuration:
 
 ```bash
 sudo snap install --classic concierge
-sudo concierge prepare -p k8s
+sudo concierge prepare -c concierge.yaml
 ```
 
-Concierge also bootstraps a Juju controller on Canonical Kubernetes. Verify it with:
+Concierge installs Juju and Canonical Kubernetes, enables local storage and the load balancer, and
+bootstraps a Juju controller. This takes several minutes. Verify the result:
 
 ```bash
 juju controllers
+sudo k8s status --wait-ready
 ```
 
 If Concierge did not bootstrap a controller, run:
@@ -71,8 +164,7 @@ If Concierge did not bootstrap a controller, run:
 juju bootstrap k8s tutorial-controller
 ```
 
-The verification step at the end of this tutorial also uses `curl` and `jq`.
-Install them using:
+The tutorial also uses `curl` and `jq`:
 
 ```bash
 sudo apt install -y curl jq
@@ -111,38 +203,40 @@ Create a model to keep this tutorial's workload separate from your other work:
 juju add-model garm-tutorial
 ```
 
-## Deploy GARM and PostgreSQL
+## Deploy GARM, PostgreSQL, and the ingress
 
-GARM stores its state in PostgreSQL, so deploy both and integrate them:
+GARM stores its state in PostgreSQL, and takes its runner configuration from the configurator.
+Runner virtual machines reach GARM through a traefik ingress, so deploy all three:
 
 ```bash
 juju deploy garm --channel latest/edge
 juju deploy postgresql-k8s --channel 16/stable --trust
+juju deploy traefik-k8s --channel latest/stable --trust
 juju integrate garm postgresql-k8s
+juju integrate garm:ingress traefik-k8s
 ```
 
 GARM reports `missing integrations: postgresql` until PostgreSQL finishes bootstrapping and hands
-over its credentials, which takes a few minutes. Watch the deployment settle with
-`juju status --watch 5s`. GARM then moves on to waiting for the scale set configuration, which the
-next steps supply:
+over its credentials, which takes a few minutes. It then waits for the scale set configuration that
+the next steps supply.
+
+Watch the deployment settle with `juju status --watch 5s`. Wait until traefik reports that it is
+serving, because GARM reads its callback and metadata URLs from the ingress. The status message
+includes the ingress URL:
 
 ```{terminal}
 :output-only:
 
-App             Version  Status   Scale  Charm           Channel      Rev  Address         Exposed  Message
-garm                     waiting      1  garm            latest/edge   95  10.152.183.123  no       Waiting for garm-configurator relation
-postgresql-k8s  16.14    active       1  postgresql-k8s  16/stable    927  10.152.183.82   no
-
-Unit               Workload  Agent  Address    Ports  Message
-garm/0*            waiting   idle   10.1.0.66         Waiting for garm-configurator relation
-postgresql-k8s/0*  active    idle   10.1.0.54         Primary
+App                 Version  Status   Scale  Charm              Channel        Rev  Address         Exposed  Message
+garm                         waiting      1  garm               latest/edge     95  10.152.183.123  no       Waiting for garm-configurator relation
+postgresql-k8s      16.14    active       1  postgresql-k8s     16/stable      927  10.152.183.82   no
+traefik-k8s                  active       1  traefik-k8s        latest/stable  253  10.152.183.50   no       Serving at http://192.168.1.10/garm-tutorial-garm
 ```
 
-## Configure a scale set
+The address in the traefik status message is the `HOST_IP` value from the Concierge configuration.
+If it is not, stop here and check the load-balancer configuration before continuing.
 
-The GARM configurator charm holds the configuration for a single scale set: which repository it
-serves, how many runners it may create, and the OpenStack project the runners live in. GARM reads
-that configuration over an integration and creates the scale set.
+## Configure the LXD provider
 
 Deploy the configurator:
 
@@ -150,54 +244,121 @@ Deploy the configurator:
 juju deploy garm-configurator --channel latest/edge
 ```
 
-The OpenStack password and the GitHub App private key are passed as Juju secrets rather than plain
-configuration. Create them, replacing the path with your own private key:
+The configurator connects to the LXD API over HTTPS, using a client certificate and key. Enable
+the API, trust the certificate, and pass the credentials to the configurator as Juju secrets.
+
+### Enable the LXD HTTPS API
+
+Enable the API and confirm that the project and profile the runners will use exist:
 
 ```bash
-juju add-secret openstack-password value=placeholder-password
-juju add-secret github-app-private-key value#file=$HOME/your-app.private-key.pem
+lxc config set core.https_address :8443
+lxc project list
+lxc profile list --project default
 ```
 
-Each command prints a secret URI — the identifier you use to refer to the secret in charm
-configuration — such as `secret:8rdhlq3nsgh46i3tnpbg`. Grant both secrets to the configurator so
-it can read them:
+The `default` project and the `default` profile are enough to start. The `flavor` option later
+refers to the profile by name. For heavier jobs, create a profile with more CPU and memory and use
+its name instead.
+
+### Generate and trust a client certificate
+
+Create a working directory and generate an ECDSA client certificate and key for GARM:
 
 ```bash
-juju grant-secret openstack-password garm-configurator
-juju grant-secret github-app-private-key garm-configurator
+mkdir -p ~/garm-tutorial
+cd ~/garm-tutorial
+
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -sha256 -days 3650 -nodes \
+  -keyout client.key -out client.crt \
+  -subj "/CN=garm-configurator" \
+  -addext "extendedKeyUsage=clientAuth"
 ```
 
-Now configure the charm. Enter the `openstack-*` values exactly as they appear below: they are
-placeholders, stored and forwarded but never used to contact a cloud in this tutorial. Replace
-every value written in angle brackets with your own — the two secret URIs printed above, the app ID
-and installation ID you noted earlier, and your repository:
+Add the certificate to the LXD trust store:
+
+```bash
+lxc config trust add --name garm-configurator client.crt
+```
+
+LXD authenticates the client certificate; it does not need to be signed by a public CA.
+
+The LXD server certificate is self-signed, so GARM also needs it to verify the server. Save it:
+
+```bash
+lxc query /1.0 | jq -r '.environment.certificate' > server.crt
+```
+
+### Create the Juju secrets
+
+The client certificate, client key, server certificate, and GitHub App private key are passed as
+Juju secrets. Create them and grant them to the configurator. Replace the path with your own
+private key:
+
+```bash
+CERT=$(juju add-secret lxd-client-cert value="$(cat client.crt)" | tail -1)
+KEY=$(juju add-secret lxd-client-key value="$(cat client.key)" | tail -1)
+SRV=$(juju add-secret lxd-server-cert value="$(cat server.crt)" | tail -1)
+GHKEY=$(juju add-secret github-app-private-key value#file="$HOME/your-app.private-key.pem" | tail -1)
+
+for secret in "$CERT" "$KEY" "$SRV" "$GHKEY"; do
+  juju grant-secret "$secret" garm-configurator
+done
+```
+
+Each command prints the secret URI, which the shell variables capture. Keep using the same shell
+for the rest of the tutorial, so that the secret variables and `HOST_IP` are still set. Otherwise,
+paste the URIs into the configuration command below and set `HOST_IP` again.
+
+### Configure the scale set
+
+Configure the configurator. Replace every value written in angle brackets with your own — the app
+ID and installation ID you noted earlier, and your repository:
 
 ```bash
 juju config garm-configurator \
-  openstack-auth-url="https://keystone.example.com:5000/v3" \
-  openstack-username="tutorial-user" \
-  openstack-password="<openstack-password-secret-uri>" \
-  openstack-project-name="tutorial-project" \
-  openstack-user-domain-name="Default" \
-  openstack-project-domain-name="Default" \
-  openstack-region-name="RegionOne" \
-  openstack-network="external-net" \
-  github-app-id=<app-id> \
-  github-app-installation-id=<installation-id> \
-  github-app-private-key="<private-key-secret-uri>" \
+  provider-type=lxd \
+  lxd-api-url="https://$HOST_IP:8443" \
+  lxd-project-name=default \
+  lxd-secure-boot=false \
+  lxd-client-certificate="$CERT" \
+  lxd-client-key="$KEY" \
+  lxd-server-certificate="$SRV" \
+  github-app-id="<app-id>" \
+  github-app-installation-id="<installation-id>" \
+  github-app-private-key="$GHKEY" \
   name="tutorial-scaleset" \
-  flavor="m1.large" \
+  flavor="default" \
   os-arch="amd64" \
-  image="00000000-0000-0000-0000-000000000000" \
-  min-idle-runner=0 \
+  image="ubuntu:24.04" \
+  min-idle-runner=1 \
   max-runner=1 \
+  enable-shell=false \
   labels="tutorial" \
   repo="<your-user>/<your-repo>"
 ```
 
-`min-idle-runner=0` keeps GARM from trying to create a runner while it has nowhere to create one.
-The `image` value is also a placeholder; a real deployment can use a stable OpenStack image name
-or an image ID.
+The values that select the LXD provider are:
+
+- `provider-type=lxd` selects the LXD provider instead of the default OpenStack provider.
+- `lxd-api-url` is the LXD HTTPS API on the workstation.
+- `lxd-project-name` is the existing LXD project that holds the runner profile.
+- `lxd-secure-boot=false` starts the virtual machines without secure boot. Set it to `true` for
+  images that support secure boot.
+- `lxd-client-certificate` and `lxd-client-key` are the trusted client credentials.
+- `lxd-server-certificate` pins the self-signed LXD server certificate.
+
+The scale set options also apply:
+
+- `flavor` is the name of an existing LXD profile. `default` uses the built-in profile.
+- `image` is an LXD image reference. `ubuntu:24.04` is pulled from the Ubuntu image catalogue.
+- `os-arch` must match the image architecture.
+- `min-idle-runner=1` makes GARM create a runner before any job arrives.
+- `max-runner=1` limits the scale set to one runner.
+- `enable-shell=false` disables GARM's remote shell. The agent only enables its shell over TLS, and
+  this tutorial's ingress uses plain HTTP.
+- `labels` is the label a workflow uses in `runs-on`. The tutorial uses `tutorial`.
 
 The configurator now reports that it is ready in the output of `juju status`:
 
@@ -208,7 +369,7 @@ Unit                   Workload  Agent  Address     Ports  Message
 garm-configurator/0*   active    idle   10.1.0.133         Ready
 ```
 
-## Integrate the charms
+## Create and register a runner
 
 Connect the configurator to GARM:
 
@@ -217,7 +378,7 @@ juju integrate garm garm-configurator
 ```
 
 The configurator hands GARM the scale set configuration, and GARM registers the repository and the
-scale set with GitHub.
+scale set with GitHub. It then asks LXD for a virtual machine.
 
 Run `juju status` to check the result:
 
@@ -228,107 +389,135 @@ App                 Version  Status  Scale  Charm              Channel      Rev 
 garm                         active      1  garm               latest/edge   95  10.152.183.123  no
 garm-configurator            active      1  garm-configurator  latest/edge   87  10.152.183.87   no       Ready
 postgresql-k8s      16.14    active      1  postgresql-k8s     16/stable    927  10.152.183.82   no
+traefik-k8s                  active      1  traefik-k8s        latest/stable  253  10.152.183.50   no       Serving at http://192.168.1.10/garm-tutorial-garm
 
 Unit                   Workload  Agent  Address     Ports  Message
 garm-configurator/0*   active    idle   10.1.0.133         Ready
 garm/0*                active    idle   10.1.0.66
 postgresql-k8s/0*      active    idle   10.1.0.54          Primary
+traefik-k8s/0*         active    idle   10.1.0.50
 ```
 
 An active GARM unit means the whole reconciliation succeeded, including the calls to GitHub. If
 GARM reports `GARM sync failed` instead, its GitHub credentials were rejected — see
 [Troubleshooting](#tutorial_troubleshooting) for possible reasons.
 
-## Verify the scale set
-
-Open your repository on GitHub and go to **Settings > Actions > Runners**. A runner scale set
-named `tutorial-scaleset-fe30030e` is listed there. GARM created it through the GitHub Actions API
-using your GitHub App.
-
-The `-fe30030e` suffix is a hash of the configured labels, which the charm appends so that a later
-label change can be applied by replacing the scale set rather than editing it — GitHub fixes a
-scale set's labels at creation. `tutorial-scaleset` stays the name you configure and the name the
-charm reports in its unit status; only the live name carries the suffix, and it changes whenever
-the labels do.
-
-You can also ask GARM directly. Retrieve its admin credentials:
+LXD downloads the `ubuntu:24.04` image the first time GARM creates a runner, so the virtual machine
+can take several minutes to appear. List the LXD instances:
 
 ```bash
-juju run garm/0 get-credentials
+lxc list
 ```
 
-Then log in to the GARM API and list the scale sets:
-
-```bash
-GARM_URL="http://$(juju status --format=json | jq -r '.applications.garm.address'):8080/api/v1"
-TOKEN=$(curl -sS -X POST "$GARM_URL/auth/login" \
-  -d '{"username": "admin", "password": "<password-from-the-action>"}' | jq -r .token)
-curl -sS "$GARM_URL/scalesets" -H "Authorization: Bearer $TOKEN" \
-  | jq '.[] | {name, repo_name, max_runners, image}'
-```
-
-This command should return:
+Once the runner is booted, it is listed as a virtual machine:
 
 ```{terminal}
 :output-only:
 
-{
-  "name": "tutorial-scaleset-fe30030e",
-  "repo_name": "your-user/your-repo",
-  "max_runners": 1,
-  "image": "00000000-0000-0000-0000-000000000000"
-}
++-------------------------------+---------+---------------------+------+-----------------+-----------+
+|             NAME              |  STATE  |        IPV4         | IPV6 |      TYPE       | SNAPSHOTS |
++-------------------------------+---------+---------------------+------+-----------------+-----------+
+| tutorial-scaleset-xxxxxxxxxxx | RUNNING | 10.213.42.17 (eth0) |      | VIRTUAL-MACHINE | 0         |
++-------------------------------+---------+---------------------+------+-----------------+-----------+
 ```
 
-The `image` field holds the placeholder configured above, which is where a real stable image name
-or image ID would appear.
+GARM then installs the GitHub Actions runner in the virtual machine and registers it with GitHub.
 
-Congratulations! You have a working GARM deployment with a scale set registered on GitHub.
+Open your repository on GitHub and go to **Settings > Actions > Runners**. A runner scale set
+named `tutorial-scaleset-fe30030e` is listed there, with an idle runner. GARM created it through
+the GitHub Actions API using your GitHub App.
 
-## What changes with a real OpenStack cloud
+The `-fe30030e` suffix is a hash of the configured labels, which the charm appends so that a later
+label change can be applied by replacing the scale set rather than editing it — GitHub fixes a
+scale set's labels at creation. `tutorial-scaleset` stays the logical name you configure; only the
+live name carries the suffix, and it changes whenever the labels do.
 
-At this point every part of the deployment is real except the runners. GARM registers the scale set
-under its own name and under the configured labels, so a workflow job that sets
-`runs-on: tutorial` is assigned to it. Route jobs by a configured label rather than by the scale
-set name: the live name carries the label hash described above and changes on every label change,
-so `runs-on: tutorial-scaleset` matches nothing and `runs-on: tutorial-scaleset-fe30030e` would
-stop matching the next time the labels change. GARM picks the job up over
-its connection to GitHub and asks OpenStack for a runner, which fails against the placeholder
-credentials — `juju debug-log --include garm/0` shows the failure. Three things stand between this
-deployment and one that runs jobs:
+## Run a workflow job on the runner
 
-- **Real OpenStack credentials.** The eight `openstack-*` options take the values of an existing
-  project. No other configuration changes are required.
-- **A runner image.** Build a suitable image in your OpenStack project, then replace the placeholder
-  `image` configuration with its stable image name or image ID.
-- **A reachable GARM.** Runners call back to GARM to report their status, using a URL that GARM
-  derives from its own address. The in-cluster address used in this tutorial is not reachable from
-  an OpenStack tenant, so GARM needs an ingress with an address that the runner network can reach.
+Create `.github/workflows/garm-smoke-test.yaml` in the repository you configured:
+
+```yaml
+name: GARM smoke test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    runs-on: tutorial
+    steps:
+      - name: Show the runner
+        run: |
+          hostname
+          uname -a
+          systemd-detect-virt
+```
+
+Commit the workflow to the repository's default branch. Open the repository on GitHub, select
+**Actions > GARM smoke test**, and run the workflow.
+
+The job is assigned to the scale set because it requests the `tutorial` label. Route jobs by a
+configured label rather than by the scale set name: the live name carries the label hash described
+above and changes on every label change, so `runs-on: tutorial-scaleset` matches nothing and
+`runs-on: tutorial-scaleset-fe30030e` would stop matching the next time the labels change.
+
+The job log prints the runner hostname, the kernel, and the virtualization type:
+
+```{terminal}
+:output-only:
+
+tutorial-scaleset-xxxxxxxxxxx
+Linux tutorial-scaleset-xxxxxxxxxxx 6.8.0-... #... SMP ... x86_64 x86_64 x86_64 GNU/Linux
+kvm
+```
+
+Both `kvm` and `qemu` mean the job ran in a virtual machine; older systemd versions report `qemu`
+for an LXD virtual machine. While the job runs, `lxc list` shows the same virtual machine. GARM may
+create a replacement runner afterwards to keep one idle runner in the scale set.
+
+Congratulations! You have a GARM deployment that creates real LXD runners and runs jobs on them.
 
 (tutorial_troubleshooting)=
 
 ## Troubleshooting
+
+**GARM reports `"boot.mode" isn't supported for "virtual-machine"`.** The LXD server is older than
+6.7. Refresh LXD and wait for the scale set to reconcile again.
+
+**`kvm-ok` reports that KVM is unavailable.** The machine cannot run LXD virtual machines. Enable
+hardware virtualization in the firmware, use a Linux host that provides it, or enable nested
+virtualization if you are working inside a virtual machine.
+
+**`lxc` reports a permission error.** Your user is not in the `lxd` group. Log out and back in, or
+run the command with `sudo`.
+
+**GARM cannot connect to LXD.** Check that `core.https_address` is set, that `HOST_IP` is the
+address GARM uses, and that the LXD API is reachable from the workstation:
+
+```bash
+curl -k "https://$HOST_IP:8443/1.0"
+```
+
+If the command succeeds but GARM still cannot connect, check that the cluster network can reach the
+host address.
+
+**GARM reports a certificate error when it contacts LXD.** The `lxd-server-certificate` secret does
+not contain the LXD server certificate. Regenerate `server.crt` and update the secret.
+
+**The runner never registers with GitHub.** The runner must reach GARM's callback and metadata
+URLs. Check that the traefik status message starts with `http://<HOST_IP>/`, that no firewall
+blocks the runner network, and inspect `juju debug-log --include garm/0`.
 
 **GARM reports `GARM sync failed`.** GARM could not complete a call to GitHub. The usual causes are
 a wrong app ID or installation ID, a private key that does not belong to the app, or a GitHub App
 that lacks the Actions and Administration permissions. Check the details with
 `juju debug-log --include garm/0`.
 
-**`juju add-secret` reports that the private key file does not exist.** Juju cannot read files
-under `/tmp`. Move the key into your home directory and pass that path.
-
 **The configurator stays blocked on `Missing required configuration`.** The status message names
 the first required option that is missing. Set that option in the `juju config` command above.
 
-**The configurator stays blocked on `Missing image config or image builder relation`.** Configure
-`image` with a unique OpenStack image name or an image ID. Alternatively, integrate an image
-builder; this tutorial does not deploy one. Removing both image sources makes GARM remove the
-scale set and its runners.
-
-**The configurator waits on `Waiting for image UUID from image builder`.** The integrated image
-builder has not published an image ID. Check the builder's status and logs, or configure `image`
-directly before removing the relation. You can also leave the relation attached; configured
-`image` takes precedence while the relation remains available as a fallback.
+**The workflow stays queued.** Check that the workflow uses `runs-on: tutorial`, matching the
+configured labels, and that the repository is the one the scale set was registered on.
 
 ## Clean up the environment
 
@@ -338,11 +527,40 @@ Remove everything this tutorial created by destroying the model:
 juju destroy-model garm-tutorial --destroy-storage
 ```
 
+GARM drains the scale set and deletes the runner virtual machine before the model is removed. Check
+that no runner is left behind:
+
+```bash
+lxc list
+```
+
+If an instance remains, delete it:
+
+```bash
+lxc delete --force "<instance-name>"
+```
+
+If you enabled the LXD HTTPS API and trusted the client certificate only for this tutorial, remove
+the trusted certificate and disable the API:
+
+```bash
+lxc config trust remove garm-configurator
+lxc config unset core.https_address
+```
+
 The scale set registered on GitHub is removed along with GARM. If it is still listed under
 **Settings > Actions > Runners** afterwards, you can delete it from that page.
 
-The GitHub App is not managed by Juju, so remove it separately. Open the app's settings page,
-scroll to the bottom and select **Delete GitHub App**. See
+The GitHub App and the certificates are not managed by Juju, so remove them separately. Delete the
+GitHub App from its settings page, delete the downloaded private key, and delete the working
+directory with the certificates and keys:
+
+```bash
+cd ~
+rm -rf ~/garm-tutorial
+```
+
+See
 [Deleting a GitHub App](https://docs.github.com/en/apps/maintaining-github-apps/deleting-a-github-app)
 for details.
 
@@ -351,6 +569,9 @@ For a full teardown of Juju and Canonical Kubernetes, see
 
 ## Next steps
 
+- Learn how to [configure the LXD provider](../how-to/configure-lxd-provider.md) for a remote LXD
+  server, a custom profile, an organization-level scale set, or certificate pinning.
 - [Retrieve GARM admin credentials](../how-to/retrieve-garm-credentials.md) to use the GARM API or
   `garm-cli`.
-- Learn more about the available [relation endpoints](../reference/charms.md) for the charms.
+- Learn more about the available [relation endpoints](../reference/charms.md) for the charms,
+  including the OpenStack provider, which remains the configurator's default.

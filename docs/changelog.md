@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-08
+
+- Update the GARM deployment tutorial to spawn real runners with the LXD provider. It installs LXD on the workstation, fronts GARM with a traefik ingress pinned to the host address, configures an LXD-backed scale set, and runs a GitHub Actions workflow on the resulting virtual machine. The OpenStack placeholder deployment is removed; the LXD how-to remains for remote servers and advanced configuration.
+
 ## 2026-12-04
 
 - `garm`: rename the `runner-tools-metadata-url` option to `runner-releases-url`. The default and behavior are unchanged. **Breaking change:** a deployment that set `runner-tools-metadata-url` must set `runner-releases-url` instead, or GARM goes back to the default releases.
