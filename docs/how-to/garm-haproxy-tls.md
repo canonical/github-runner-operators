@@ -6,7 +6,7 @@ myst:
 
 (how_to_garm_haproxy_tls)=
 
-# Put GARM behind HAProxy with TLS termination
+# How to put GARM behind HAProxy with TLS termination
 
 ```{note}
 This guide is for deployments without an existing ingress. GARM requires
@@ -43,12 +43,23 @@ Use two Juju models when the charms run on their normal substrates:
 
 ```{mermaid}
 flowchart LR
-    R[Runner VMs] -->|HTTPS :443| H["HAProxy<br/>TLS termination"]
-    H -->|HTTP :8080| G["garm<br/>API and callbacks"]
-    IC["ingress-configurator<br/>route adapter"] -. configures route .-> H
+    subgraph K8s["Kubernetes model"]
+        G["garm<br/>API and callbacks"]
+        PG[(postgresql-k8s)]
+        M["Monitoring"]
+    end
+    subgraph Machine["Machine model"]
+        H["HAProxy<br/>TLS termination"]
+        IC["ingress-configurator<br/>route adapter"]
+        C["Certificate provider"]
+    end
+    R["Runner VMs"] -->|HTTPS :443| H
+    H -->|HTTP :8080| G
+    IC -. configures route .-> H
+    C -. issues certificate .-> H
     IC -. cross-model ingress relation .- G
-    G --> PG[(postgresql-k8s)]
-    M[Monitoring] -->|private metrics scrape| G
+    G --> PG
+    M -->|private metrics scrape| G
 ```
 
 The runner VMs and other clients must trust the CA that signed HAProxy's
@@ -133,9 +144,12 @@ juju config ingress-configurator \
 
 HAProxy routes the remaining GARM paths, including metadata, callback, and agent
 paths. ``deny-paths`` excludes the literal ``/metrics`` path from that route.
+
+```{warning}
 Do not expose GARM's port 8080 directly to networks outside your trusted
 environment. The connection from HAProxy to GARM uses HTTP, so protect the
 backend network as well.
+```
 
 ## Configure DNS
 
@@ -150,7 +164,7 @@ that the runner network uses to reach HAProxy. A Juju ``Public address`` can
 still be private to your cloud; use a floating IP or load balancer address if
 that is the reachable entry point. Follow your DNS provider's instructions to
 create the record. To deploy a DNS server with Juju, see
-[Your first DNS charm deployment](https://canonical.com/juju/docs/dns-charms/latest/tutorial/simple-deployment/).
+{external+dns-charms:ref}`Your first DNS charm deployment <tutorial_simple_deployment>`.
 That tutorial creates a test TXT record; configure an A or AAAA record for
 HAProxy instead, and make the DNS server available to the runners.
 
@@ -242,7 +256,7 @@ to expose through HAProxy. Keep the ingress route configured with
 ``metrics-endpoint`` relation from Prometheus or COS in the Kubernetes model.
 
 ```{important}
-The charm disables authentication on GARM's metrics endpoint. The HAProxy
+The GARM charm disables authentication on GARM's metrics endpoint. The HAProxy
 path rule matches the request path prefix and is not sufficient as the only
 security boundary: encoded paths may be interpreted differently by HAProxy and
 GARM. Restrict access to the ingress to trusted client networks, and restrict
@@ -266,18 +280,8 @@ If an external monitoring system must scrape metrics, give it a separate,
 network-restricted path or hostname. Do not remove the deny rule from the
 runner endpoint.
 
-Check that the ingress does not return GARM's Prometheus exposition for
-``/metrics`` or an encoded variant:
-
-```bash
-curl -sS -i https://garm.example.com/metrics
-curl --path-as-is -sS -i 'https://garm.example.com/%6detrics'
-```
-
-Also inspect the configured route and ensure no other route exposes the metrics
-path. If either request returns GARM metrics, the endpoint is exposed. Even if
-both requests fail, keep the network restrictions: those checks cannot rule
-out every alternate path representation.
+Inspect the configured route and ensure no other route exposes the metrics
+path:
 
 ```bash
 juju run -m <machine-controller>:garm-ingress \
@@ -285,6 +289,18 @@ juju run -m <machine-controller>:garm-ingress \
 juju run -m <machine-controller>:garm-ingress haproxy/leader get-proxied-endpoints
 juju config -m <machine-controller>:garm-ingress ingress-configurator deny-paths
 ```
+
+Then check that the ingress does not return GARM's Prometheus exposition for
+``/metrics`` or an encoded variant:
+
+```bash
+curl -sS -i https://garm.example.com/metrics
+curl --path-as-is -sS -i 'https://garm.example.com/%6detrics'
+```
+
+If either HTTP request returns GARM metrics, the endpoint is exposed. Even if
+both requests fail, keep the network restrictions: those checks cannot rule
+out every alternate path representation.
 
 ## Configure runner trust and inspect controller URLs
 
