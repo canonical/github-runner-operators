@@ -143,6 +143,8 @@ class FakeGarmClient:
         delete_instance_error=None,
         bypass_delete_error=None,
         update_scaleset_error=None,
+        delete_scaleset_error=None,
+        list_instances_error=None,
     ):
         self._providers = [_FakeProvider(n) for n in (providers or [])]
         self._scalesets = [
@@ -174,6 +176,8 @@ class FakeGarmClient:
         self._delete_instance_error = delete_instance_error
         self._bypass_delete_error = bypass_delete_error
         self._update_scaleset_error = update_scaleset_error
+        self._delete_scaleset_error = delete_scaleset_error
+        self._list_instances_error = list_instances_error
         self.created: list[tuple[str, str, object]] = []
         self.updated: list[tuple[int, object]] = []
         self.deleted: list[int] = []
@@ -225,8 +229,9 @@ class FakeGarmClient:
         return self._created_scaleset(params, sid=2000 + len(self.created))
 
     def update_scaleset(self, scaleset_id, params):
-        # Models a GARM that rejects max_runners=0 on update. Today's GARM does not
-        # (see _retire), so this only exercises the reconciler's defensive fallback.
+        # Models a GARM that rejects max_runners=0 on update. Today's GARM accepts it
+        # (measured live: the charm's disable converges to this shape), so this only
+        # exercises the stalled-handover path for a GARM that does not.
         if self.reject_zero_max_runners and params.max_runners == 0:
             raise GarmApiError("max_runners must be greater than 0")
         if self._update_scaleset_error is not None:
@@ -239,9 +244,13 @@ class FakeGarmClient:
         # the delete itself into a stuck instance.
         if self._instances.get(scaleset_id):
             raise GarmApiError("scale set still has instances")
+        if self._delete_scaleset_error is not None:
+            raise self._delete_scaleset_error
         self.deleted.append(scaleset_id)
 
     def list_scale_set_instances(self, scaleset_id):
+        if self._list_instances_error is not None:
+            raise self._list_instances_error
         return self._instances.get(scaleset_id, [])
 
     def delete_instance(self, instance_name, force_remove=False, bypass_gh_unauthorized=False):
@@ -2003,12 +2012,15 @@ def test_label_change_creates_replacement_without_disabling_the_old_one():
     assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 0, Handover.PENDING)]
 
 
-def test_cutover_disables_and_zeroes_the_old_scaleset():
+def test_cutover_zeroes_the_old_scalesets_capacity():
     """
     arrange: Both generations live, the replacement already enabled.
     act: Reconcile.
-    assert: Only the old scaleset is disabled and zeroed — disabling closes its listener
-        session, which is what hands the shared labels to the replacement.
+    assert: Only the old scaleset is moved to capacity zero — it stays enabled, so its
+        listener keeps polling at capacity zero and GitHub routes it no jobs while the
+        replacement serves the shared labels. Disabling it instead would close the
+        listener, and GitHub keeps dispatching a fraction of jobs to a scaleset with no
+        listener — including to a busy predecessor's registered runner.
     """
     client = FakeGarmClient(
         providers=["openstack-demo"],
@@ -2023,19 +2035,21 @@ def test_cutover_disables_and_zeroes_the_old_scaleset():
     assert len(client.updated) == 1
     scaleset_id, params = client.updated[0]
     assert scaleset_id == 1
-    assert params.enabled is False
+    assert params.enabled is True
     assert params.min_idle_runners == 0
     assert params.max_runners == 0
     assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 3)]
 
 
-def test_cutover_falls_back_when_zeroing_max_runners_is_rejected():
+def test_a_refused_zero_update_is_reported_as_a_stalled_handover():
     """
     arrange: Both generations live and a hypothetical GARM refuses max_runners=0 on
         update, which today's GARM accepts.
     act: Reconcile.
-    assert: The scaleset is still disabled, so the handover happens even though the
-        runner counts could not be zeroed.
+    assert: The stalled hand-over is reported rather than a drain: the predecessor keeps
+        its configured counts and its enabled listener, because a zeroing that did not
+        land has stopped nothing — disabling it instead would only trade a stalled
+        changeover for the assignment leak the capacity-zero shape exists to avoid.
     """
     client = FakeGarmClient(
         providers=["openstack-demo"],
@@ -2043,38 +2057,93 @@ def test_cutover_falls_back_when_zeroing_max_runners_is_rejected():
         reject_zero_max_runners=True,
     )
 
-    _reconcile(client, [_spec(labels=_LABELS_NEW)])
+    progress = _reconcile(client, [_spec(labels=_LABELS_NEW)])
 
-    assert len(client.updated) == 1
-    scaleset_id, params = client.updated[0]
-    assert scaleset_id == 1
-    assert params.enabled is False
-    assert params.max_runners is None
+    assert client.updated == []
+    assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 0, Handover.FAILED)]
 
 
 def test_a_refused_cutover_is_not_reported_as_a_drain():
     """
-    arrange: Both generations live, and GARM refuses to disable the old one.
+    arrange: Both generations live, and GARM refuses the update that would zero the old
+        one.
     act: Reconcile.
     assert: The stalled hand-over is reported instead of a runner count: the predecessor
         is still enabled, so nothing is draining and a plausible "draining N runners"
         would hide a changeover that is not advancing (and is running both generations'
         idle runners meanwhile).
     """
-
-    class _DisableFailsClient(FakeGarmClient):
-        def update_scaleset(self, scaleset_id, params):
-            raise GarmApiError("scaleset is locked")
-
-    client = _DisableFailsClient(
+    client = FakeGarmClient(
         providers=["openstack-demo"],
         scalesets=[_generation(_LABELS_OLD, id=1), _generation(_LABELS_NEW, id=2)],
         instances={1: 3},
+        update_scaleset_error=GarmApiError("scaleset is locked"),
     )
 
     progress = _reconcile(client, [_spec(labels=_LABELS_NEW)])
 
     assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 0, Handover.FAILED)]
+
+
+def test_a_busy_predecessor_drains_at_zero_capacity_before_it_is_disabled_and_deleted():
+    """
+    arrange: A label change lands while the predecessor is mid-job, walked through as
+        three passes of one changeover: the predecessor enabled at its configured counts
+        with a busy runner; then zeroed — GARM omits the counts, so they read back
+        absent — with the busy runner still listed; then empty.
+    act: Reconcile the newest spec on each pass.
+    assert: The first pass zeroes the predecessor's capacity instead of disabling it, so
+        its listener stays up advertising capacity zero and GitHub assigns the drain no
+        new jobs — an enabled=false predecessor would stay registered with no listener,
+        and GitHub keeps dispatching a fraction of jobs to it, new work included. Nothing
+        is deleted while the runner remains, so its job is never cut short, and only once
+        it is gone is the predecessor disabled — closing its session for good — and
+        deleted.
+    """
+    desired = [_spec(labels=_LABELS_NEW)]
+    # The predecessor as GARM reports it after the zeroing: still enabled, counts gone.
+    zeroed = _generation(_LABELS_OLD, id=1, max_runners=None, min_idle_runners=None)
+    busy_runner = [{"name": "runner-0", "runner_status": "active"}]
+
+    # Pass 1: the zeroing replaces what a disable would have been.
+    client = FakeGarmClient(
+        providers=["openstack-demo"],
+        scalesets=[_generation(_LABELS_OLD, id=1), _generation(_LABELS_NEW, id=2)],
+        instances={1: busy_runner},
+    )
+    progress = _reconcile(client, desired)
+    assert client.created == []
+    assert [(scaleset_id, params.enabled) for scaleset_id, params in client.updated] == [(1, True)]
+    _, params = client.updated[0]
+    assert (params.min_idle_runners, params.max_runners) == (0, 0)
+    assert client.deleted == []
+    assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 1)]
+
+    # Pass 2: the zeroing took and the busy runner is still draining — no re-zeroing,
+    # no disable, no delete: the job finishes undisturbed.
+    client = FakeGarmClient(
+        providers=["openstack-demo"],
+        scalesets=[zeroed, _generation(_LABELS_NEW, id=2)],
+        instances={1: busy_runner},
+    )
+    progress = _reconcile(client, desired)
+    assert client.updated == []
+    assert client.deleted == []
+    assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 1)]
+
+    # Pass 3: the runner finished and was reaped; only now is the predecessor disabled
+    # and deleted.
+    client = FakeGarmClient(
+        providers=["openstack-demo"],
+        scalesets=[zeroed, _generation(_LABELS_NEW, id=2)],
+        instances={1: []},
+    )
+    progress = _reconcile(client, desired)
+    assert [(scaleset_id, params.enabled) for scaleset_id, params in client.updated] == [
+        (1, False)
+    ]
+    assert client.deleted == [1]
+    assert progress == []
 
 
 def test_draining_scaleset_is_not_deleted_while_runners_remain():
@@ -2126,7 +2195,7 @@ def test_retiring_generation_is_not_treated_as_an_orphan():
     """
     arrange: Both generations live while the spec still exists.
     act: Reconcile.
-    assert: The old generation is disabled rather than deleted outright — the orphan pass
+    assert: The old generation is zeroed rather than deleted outright — the orphan pass
         must not shortcut the drain and kill runners mid-job.
     """
     client = FakeGarmClient(
@@ -2211,9 +2280,10 @@ def test_a_disabled_replacement_lets_the_predecessor_retire_at_once():
     arrange: One live generation serving the old labels, and a spec that now asks for the
         new labels and a disabled scaleset.
     act: Reconcile.
-    assert: The disabled replacement is created and the predecessor is disabled in the same
-        pass: a disabled replacement runs at capacity zero and never accepts jobs, so there
-        are no shared labels to hand over and the predecessor can retire at once.
+    assert: The disabled replacement is created and the predecessor is zeroed in the same
+        pass: a disabled replacement never accepts jobs either way, so there are no
+        shared labels to hand over, and the zeroed predecessor stops taking assignments
+        while its two runners drain.
     """
     client = FakeGarmClient(
         providers=["openstack-demo"],
@@ -2227,11 +2297,12 @@ def test_a_disabled_replacement_lets_the_predecessor_retire_at_once():
     _, _, params = client.created[0]
     assert params.name == _NEW_NAME
     assert params.enabled is False
-    # The predecessor is disabled rather than left serving: the hand-over wait does
-    # not apply to a replacement that never serves.
-    assert [(scaleset_id, params.enabled) for scaleset_id, params in client.updated] == [
-        (1, False)
-    ]
+    # The predecessor is retired rather than left serving: the hand-over wait does
+    # not apply to a replacement that never serves. Retirement is the capacity-zero
+    # shape, not GARM's enabled flag — the listener stays up at capacity zero.
+    assert [(scaleset_id, params.enabled) for scaleset_id, params in client.updated] == [(1, True)]
+    _, params = client.updated[0]
+    assert (params.min_idle_runners, params.max_runners) == (0, 0)
     assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 2)]
 
 
@@ -2239,7 +2310,7 @@ def test_two_label_changes_retire_both_older_generations():
     """
     arrange: Three generations live: two superseded ones and the current one.
     act: Reconcile the spec for the newest labels.
-    assert: Both older generations are disabled independently — a second label change
+    assert: Both older generations are zeroed independently — a second label change
         mid-drain must not strand the first one.
     """
     labels_newest = ["jammy", "s390x"]
@@ -2256,7 +2327,10 @@ def test_two_label_changes_retire_both_older_generations():
     progress = _reconcile(client, [_spec(labels=labels_newest)])
 
     assert sorted(scaleset_id for scaleset_id, _ in client.updated) == [1, 2]
-    assert all(params.enabled is False for _, params in client.updated)
+    assert all(params.enabled is True for _, params in client.updated)
+    assert all(
+        (params.min_idle_runners, params.max_runners) == (0, 0) for _, params in client.updated
+    )
     assert len(progress) == 2
 
 
@@ -2334,17 +2408,13 @@ def test_drained_scaleset_survives_an_unreadable_runner_count():
     assert: It is not deleted — an unknown runner count must never be mistaken for a
         drained scaleset and take live runners down with it.
     """
-
-    class _InstanceListingFailsClient(FakeGarmClient):
-        def list_scale_set_instances(self, scaleset_id):
-            raise GarmApiError("boom")
-
-    client = _InstanceListingFailsClient(
+    client = FakeGarmClient(
         providers=["openstack-demo"],
         scalesets=[
             _generation(_LABELS_OLD, id=1, enabled=False),
             _generation(_LABELS_NEW, id=2),
         ],
+        list_instances_error=GarmApiError("boom"),
     )
 
     progress = _reconcile(client, [_spec(labels=_LABELS_NEW)])
@@ -2353,55 +2423,29 @@ def test_drained_scaleset_survives_an_unreadable_runner_count():
     assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 1)]
 
 
-def test_template_outlives_a_failed_scaleset_delete():
+def test_a_refused_scaleset_delete_keeps_its_template_and_reports_unfinished():
     """
     arrange: The old generation is drained but GARM rejects its deletion.
     act: Reconcile.
-    assert: Its template is kept — deleting the template of a scaleset that still exists
+    assert: It is still reported as in flight — a scaleset GARM refused to delete is
+        still on GitHub, so reporting the charm as converged would hide it — and its
+        template is kept, because deleting the template of a scaleset that still exists
         would strip the runner config the next delete attempt still relies on.
     """
-
-    class _DeleteFailingClient(_TemplateTrackingClient):
-        def delete_scaleset(self, scaleset_id):
-            raise GarmApiError("scaleset still has runners")
-
-    client = _DeleteFailingClient(
+    client = _TemplateTrackingClient(
         providers=["openstack-demo"],
         scalesets=[
             _generation(_LABELS_OLD, id=1, enabled=False, template_id=2),
             _generation(_LABELS_NEW, id=2),
         ],
         templates=[_SYSTEM_TEMPLATE, _FakeTemplate(f"github_linux-{_OLD_NAME}", tid=2, data=b"x")],
-    )
-
-    _reconcile(client, [_spec(labels=_LABELS_NEW)])
-
-    assert client.deleted == []
-    assert client.deleted_templates == []
-
-
-def test_failed_delete_keeps_the_replacement_reported_as_unfinished():
-    """
-    arrange: The old generation is drained but GARM rejects its deletion.
-    act: Reconcile.
-    assert: It is still reported as in flight — a scaleset GARM refused to delete is
-        still on GitHub, so reporting the charm as converged would hide it.
-    """
-
-    class _DeleteFailingClient(FakeGarmClient):
-        def delete_scaleset(self, scaleset_id):
-            raise GarmApiError("scaleset still has runners")
-
-    client = _DeleteFailingClient(
-        providers=["openstack-demo"],
-        scalesets=[
-            _generation(_LABELS_OLD, id=1, enabled=False),
-            _generation(_LABELS_NEW, id=2),
-        ],
+        delete_scaleset_error=GarmApiError("scaleset still has runners"),
     )
 
     progress = _reconcile(client, [_spec(labels=_LABELS_NEW)])
 
+    assert client.deleted == []
+    assert client.deleted_templates == []
     assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 0)]
 
 
