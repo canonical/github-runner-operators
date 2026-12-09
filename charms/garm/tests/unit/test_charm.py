@@ -2499,6 +2499,31 @@ def test_remote_shell_follows_the_configurator_databag(
 
 @pytest.mark.parametrize(
     "databag_value, expected",
+    [("true", True), ("false", False), (None, True), ("", True), ("nonsense", True)],
+    ids=["enabled", "disabled", "absent", "empty", "unrecognised"],
+)
+def test_scaleset_enabled_follows_the_configurator_databag(
+    ctx: Context, garm_api: _GarmApiMocks, databag_value: str | None, expected: bool
+):
+    """
+    arrange: A configurator unit publishing enabled as true, as false, or not at all — the
+        absent and empty cases being an older configurator that predates the option.
+    act: Run update-status.
+    assert: The scaleset spec carries the requested setting. Anything other than an explicit
+        "false" leaves the scaleset enabled, because an accidental disable would stop CI job
+        routing.
+    """
+    data = {**_PROVIDER_UNIT_DATA, **_SCALESET_UNIT_DATA}
+    if databag_value is not None:
+        data["enabled"] = databag_value
+    ctx.run(ctx.on.update_status(), _state(configurator_units_data={0: data}))
+
+    specs = garm_api.scaleset.return_value.reconcile.call_args[0][0]
+    assert [spec.enabled for spec in specs] == [expected]
+
+
+@pytest.mark.parametrize(
+    "databag_value, expected",
     [("private", "private"), ("", ""), (None, "")],
     ids=["private", "empty", "absent"],
 )

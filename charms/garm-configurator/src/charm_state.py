@@ -63,6 +63,7 @@ SCALESET_REPO_CONFIG_NAME = "repo"
 SCALESET_ORG_CONFIG_NAME = "org"
 SCALESET_RUNNER_GROUP_CONFIG_NAME = "runner-group"
 SCALESET_ENABLE_SHELL_CONFIG_NAME = "enable-shell"
+SCALESET_ENABLED_CONFIG_NAME = "enabled"
 SCALESET_PRE_INSTALL_SCRIPTS_CONFIG_NAME = "pre-install-scripts"
 
 DOCKERHUB_MIRROR_CONFIG_NAME = "dockerhub-mirror"
@@ -481,6 +482,8 @@ class ScalesetConfig(BaseModel):
         org: Organization to register runners to.
         runner_group: Runner group for org registration.
         enable_shell: Whether GARM's remote shell is enabled on the scaleset.
+        enabled: Whether the scaleset is enabled. When False, the garm charm disables the
+            scaleset in GARM, so GitHub Actions stops routing new jobs to it.
         pre_install_scripts: Script name to bash script pairs for pre-installation.
         image_visibility: Glance visibility the provider searches when resolving an image name.
         security_group: OpenStack security group name or ID to attach to runners.
@@ -496,6 +499,7 @@ class ScalesetConfig(BaseModel):
     org: str | None = None
     runner_group: str = "Default"
     enable_shell: bool = False
+    enabled: bool = True
     pre_install_scripts: str | None = None
     image_visibility: str | None = None
     security_group: str = ""
@@ -578,6 +582,7 @@ class ScalesetConfig(BaseModel):
             org=org,
             runner_group=runner_group,
             enable_shell=bool(charm.config.get(SCALESET_ENABLE_SHELL_CONFIG_NAME, False)),
+            enabled=bool(charm.config.get(SCALESET_ENABLED_CONFIG_NAME, True)),
             pre_install_scripts=pre_install_scripts,
             image_visibility=image_visibility,
             security_group=str(charm.config.get(SECURITY_GROUP_CONFIG_NAME, "")).strip(),

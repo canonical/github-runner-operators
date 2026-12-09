@@ -1085,6 +1085,56 @@ def test_enable_shell_written_to_garm_configurator_relation(configured, expected
 
 @pytest.mark.parametrize(
     "configured, expected",
+    [(True, "true"), (False, "false"), (None, "true")],
+    ids=["enabled", "disabled", "default"],
+)
+def test_enabled_written_to_garm_configurator_relation(configured, expected):
+    """
+    arrange: Valid config with enabled set on, off, or left at its default.
+    act: Run config-changed with a garm-configurator relation present.
+    assert: The databag carries the setting as a lowercase boolean string, which is how the
+        garm charm maps it onto the scaleset; the default is on, so an operator disables a
+        scaleset with one config change and re-enables it by flipping the option back.
+    """
+    ctx = Context(GarmConfiguratorCharm)
+    secret = _make_secret()
+    pk_secret = _make_private_key_secret()
+    config = _valid_config(secret, pk_secret)
+    if configured is not None:
+        config["enabled"] = configured
+    garm_relation = _make_garm_configurator_relation()
+    state = State(
+        config=config, secrets=[secret, pk_secret], relations=[garm_relation], leader=True
+    )
+
+    out = ctx.run(ctx.on.config_changed(), state)
+
+    assert _scaleset_value(out.get_relation(garm_relation.id), "enabled") == expected
+
+
+def test_disabled_scaleset_reported_in_unit_status():
+    """
+    arrange: Valid config with the enabled option set to false and an image configured.
+    act: Run config-changed.
+    assert: Unit status is Active and names the disabled scaleset, so an operator sees the
+        published intent in `juju status` instead of a bare "Ready". The note describes the
+        intent the charm published, not an acknowledgement by garm.
+    """
+    ctx = Context(GarmConfiguratorCharm)
+    secret = _make_secret()
+    pk_secret = _make_private_key_secret()
+    config = _valid_config(secret, pk_secret)
+    config["enabled"] = False
+    config["image"] = "runner-noble-amd64"
+    state = State(config=config, secrets=[secret, pk_secret], leader=True)
+
+    out = ctx.run(ctx.on.config_changed(), state)
+
+    assert out.unit_status == ops.ActiveStatus("Ready; scaleset disabled (zero capacity)")
+
+
+@pytest.mark.parametrize(
+    "configured, expected",
     [("private", "private"), (" all ", "all"), (None, "")],
     ids=["private", "stripped", "unset"],
 )

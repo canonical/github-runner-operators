@@ -15,6 +15,7 @@ Each revision is versioned by the date of the revision.
 ## 2026-12-07
 
 - `garm`: support GARM runners on riscv64. The rock now ships garm-agent for riscv64, so these runners can use agent mode, and bumps `garm-provider-lxd` to v0.1.6, which accepts ppc64le, s390x and riscv64 instances. GitHub publishes no riscv64 runner binaries; GARM takes them from the default `runner-releases-url`, whose riscv64 build is experimental and self-contained, so runner images need no extra runtime.
+- `garm-configurator`: add the `enabled` option (default `true`). Setting it to `false` holds the scale set at zero runner capacity in GARM: its listener keeps polling with capacity 0, so GitHub Actions stops routing new jobs to it, idle runners are reaped, and runners mid-job finish. The configuration is kept, so `true` restores it. Upgrade `garm` before `garm-configurator`.
 
 ## 2026-12-04
 

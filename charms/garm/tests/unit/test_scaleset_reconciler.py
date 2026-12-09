@@ -6,6 +6,7 @@
 import base64
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 
 import pytest
 
@@ -210,6 +211,9 @@ class FakeGarmClient:
             tags=getattr(params, "tags", None),
             template_id=getattr(params, "template_id", None),
             runner_prefix=getattr(params, "runner_prefix", None),
+            # Model the create flag too, so a scaleset created disabled reads back the
+            # way GARM reports it (no `enabled` key).
+            enabled=getattr(params, "enabled", True),
         )
 
     def create_org_scaleset(self, org_id, params):
@@ -283,6 +287,7 @@ def _spec(
     labels=None,
     runner_group="",
     enable_shell=False,
+    enabled=True,
     pre_install_scripts=None,
     template_id=None,
     runner_config=None,
@@ -299,6 +304,7 @@ def _spec(
         max_runners=max_runners,
         entity_type=entity_type,
         entity_name=entity_name,
+        enabled=enabled,
         labels=labels or [],
         runner_group=runner_group,
         enable_shell=enable_shell,
@@ -532,6 +538,98 @@ def test_update_when_scaleset_disabled():
     assert len(client.updated) == 1
     _, params = client.updated[0]
     assert params.enabled is True
+
+
+class _CreateShape(NamedTuple):
+    """What one create call must carry: the enabled flag and the runner counts."""
+
+    enabled: bool
+    min_idle_runners: int
+    max_runners: int
+
+
+class _UpdateShape(NamedTuple):
+    """What one update call must carry: the scaleset it targets, then its new shape."""
+
+    scaleset_id: int
+    enabled: bool
+    min_idle_runners: int
+    max_runners: int
+
+
+@pytest.mark.parametrize(
+    "observed, spec_kwargs, expected_created, expected_updated",
+    [
+        # GARM rejects max_runners=0 on create, so a scaleset created while disabled
+        # carries its configured counts and the enabled flag off — the zero-capacity
+        # shape is only reachable on update, which the next row walks through.
+        pytest.param(
+            [],
+            dict(enabled=False),
+            [_CreateShape(enabled=False, min_idle_runners=0, max_runners=5)],
+            [],
+            id="create-carries-configured-counts",
+        ),
+        # The disabled create reads back with no `enabled` key (GARM omits it); one
+        # update moves it to the converged shape: enabled, counts zero.
+        pytest.param(
+            [_existing_scaleset(enabled=False)],
+            dict(enabled=False),
+            [],
+            [_UpdateShape(scaleset_id=1, enabled=True, min_idle_runners=0, max_runners=0)],
+            id="disabled-create-zeroes-on-next-pass",
+        ),
+        # Switching an enabled scaleset off converges the same way. Disabling works by
+        # capacity, not by GARM's flag: a disabled scaleset closes its listener session,
+        # and GitHub still dispatches a fraction of jobs to a scaleset with no session —
+        # each behind a ~300 s hold — while an enabled one polling at capacity zero is
+        # assigned none.
+        pytest.param(
+            [_existing_scaleset()],
+            dict(enabled=False, min_idle=2),
+            [],
+            [_UpdateShape(scaleset_id=1, enabled=True, min_idle_runners=0, max_runners=0)],
+            id="switching-to-disabled-zeroes",
+        ),
+        # Already at the converged shape — GARM tags the counts `omitempty`, so a
+        # zero-capacity scaleset reads back with the keys absent entirely — so no
+        # update is issued: a converged disable is a no-op, not a re-zeroing each pass.
+        pytest.param(
+            [_existing_scaleset(max_runners=None, min_idle_runners=None)],
+            dict(enabled=False),
+            [],
+            [],
+            id="converged-disable-is-a-noop",
+        ),
+    ],
+)
+def test_a_disabled_spec_converges_to_capacity_zero(
+    observed, spec_kwargs, expected_created, expected_updated
+):
+    """
+    arrange: One pass per row: GARM holding the described scaleset state (the first row
+        starts from none), reconciled against the disabled spec the row describes.
+    act: Reconcile once.
+    assert: Every call the pass makes equals exactly the row's expectation — each entry
+        a named shape, so a mismatch names the field that drifted — with empty lists
+        marking the paths that must not write. Together the rows are the whole disable
+        lifecycle: create cannot reach zero capacity, the next pass moves it there,
+        switching an enabled scaleset off lands on the same shape, and a converged
+        scaleset is left alone. Nothing is ever deleted by a disable.
+    """
+    client = FakeGarmClient(providers=["openstack-demo"], scalesets=observed)
+
+    _reconcile(client, [_spec(**spec_kwargs)])
+
+    assert [
+        _CreateShape(params.enabled, params.min_idle_runners, params.max_runners)
+        for _, _, params in client.created
+    ] == expected_created
+    assert [
+        _UpdateShape(scaleset_id, params.enabled, params.min_idle_runners, params.max_runners)
+        for scaleset_id, params in client.updated
+    ] == expected_updated
+    assert client.deleted == []
 
 
 def test_delete_orphaned_scaleset():
@@ -2092,7 +2190,7 @@ def test_a_replacement_enabled_this_pass_does_not_retire_its_predecessor_yet():
         this same pass has no GitHub message session yet; retiring the generation still
         serving the shared labels would leave them unserved until it comes up. The wait
         costs one reconcile and is the point of reading the pre-pass snapshot — see
-        `replacement_seen_enabled`.
+        `predecessor_can_retire`.
     """
     client = FakeGarmClient(
         providers=["openstack-demo"],
@@ -2106,6 +2204,35 @@ def test_a_replacement_enabled_this_pass_does_not_retire_its_predecessor_yet():
 
     assert [scaleset_id for scaleset_id, _ in client.updated] == [1]
     assert progress == [ScalesetProgress("my-scaleset", _NEW_NAME, _OLD_NAME, 0, Handover.PENDING)]
+
+
+def test_a_disabled_replacement_lets_the_predecessor_retire_at_once():
+    """
+    arrange: One live generation serving the old labels, and a spec that now asks for the
+        new labels and a disabled scaleset.
+    act: Reconcile.
+    assert: The disabled replacement is created and the predecessor is disabled in the same
+        pass: a disabled replacement runs at capacity zero and never accepts jobs, so there
+        are no shared labels to hand over and the predecessor can retire at once.
+    """
+    client = FakeGarmClient(
+        providers=["openstack-demo"],
+        scalesets=[_generation(_LABELS_OLD, id=1)],
+        instances={1: 2},
+    )
+
+    progress = _reconcile(client, [_spec(labels=_LABELS_NEW, enabled=False)])
+
+    assert len(client.created) == 1
+    _, _, params = client.created[0]
+    assert params.name == _NEW_NAME
+    assert params.enabled is False
+    # The predecessor is disabled rather than left serving: the hand-over wait does
+    # not apply to a replacement that never serves.
+    assert [(scaleset_id, params.enabled) for scaleset_id, params in client.updated] == [
+        (1, False)
+    ]
+    assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 2)]
 
 
 def test_two_label_changes_retire_both_older_generations():

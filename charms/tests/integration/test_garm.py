@@ -437,6 +437,88 @@ def test_charm_reconciles_org_and_scaleset(
     )
 
 
+def test_charm_disables_and_reenables_the_scaleset(
+    juju: jubilant.Juju,
+    configurator_garm: str,
+    configurator_with_image: str,
+):
+    """
+    arrange: GARM and garm-configurator are integrated and the scaleset has converged.
+    act: Set the configurator's enabled option to false and wait for GARM to converge, then
+        set it back to true.
+    assert: GARM holds the scaleset enabled at zero capacity — its listener polls with
+        X-ScaleSetMaxCapacity 0, which is what stops GitHub routing jobs to it — and
+        re-enabling restores its configured counts, so an operator stops and restores job
+        routing with one config change each.
+    """
+    address = _get_garm_address(juju, configurator_garm)
+    base_url = _garm_api_base_url(address)
+    token = _garm_first_run(juju, address)
+    before = _wait_for_scaleset(base_url, token, _SCALESET_TEST_NAME)
+    max_runners = before["max_runners"]
+
+    try:
+        juju.config(configurator_with_image, values={"enabled": "false"})
+        _wait_for_config_applied(juju, configurator_garm, configurator_with_image)
+        _wait_for_scaleset_at_zero_capacity(base_url, token, _SCALESET_TEST_NAME)
+    finally:
+        juju.config(configurator_with_image, values={"enabled": "true"})
+        _wait_for_config_applied(juju, configurator_garm, configurator_with_image)
+
+    after = _wait_for_scaleset(
+        base_url, token, _SCALESET_TEST_NAME, max_runners=max_runners
+    )
+    assert after.get("enabled") is True
+
+
+@retry(
+    retry=retry_if_exception_type(
+        (AssertionError, requests.exceptions.RequestException)
+    ),
+    wait=wait_exponential(multiplier=1, min=2, max=15),
+    stop=stop_after_attempt(10),
+    reraise=True,
+)
+def _wait_for_scaleset_at_zero_capacity(base_url: str, token: str, name: str) -> dict:
+    """Wait until the generation of *name* is held at zero capacity in GARM.
+
+    A disabled scaleset stays enabled in GARM: its listener polls with
+    X-ScaleSetMaxCapacity 0, and that capacity-zero heartbeat is what stops GitHub
+    routing jobs to it. GARM tags zero counts ``omitempty``, so they come back absent
+    rather than 0. Unlike ``_find_scaleset``, this matches a generation whatever its
+    state, so it can observe the transition.
+
+    Args:
+        base_url: GARM API base URL.
+        token: JWT token for authentication.
+        name: Logical scaleset name whose generation must be at zero capacity.
+
+    Returns:
+        The zero-capacity generation.
+    """
+    generation = re.compile(rf"^{re.escape(name)}({_SCALESET_GENERATION_SUFFIX})?$")
+    matching = [
+        scaleset
+        for scaleset in _list_scalesets(base_url, token)
+        if generation.match(scaleset.get("name") or "")
+    ]
+    names = [scaleset.get("name") for scaleset in matching]
+    assert len(matching) == 1, (
+        f"Expected exactly one generation of {name!r}, got {names!r}"
+    )
+    scaleset = matching[0]
+    assert scaleset.get("enabled") is True, (
+        f"Expected the scaleset enabled at zero capacity, got {scaleset!r}"
+    )
+    assert not scaleset.get("max_runners"), (
+        f"Expected max_runners zero or absent, got {scaleset!r}"
+    )
+    assert not scaleset.get("min_idle_runners"), (
+        f"Expected min_idle_runners zero or absent, got {scaleset!r}"
+    )
+    return scaleset
+
+
 def test_charm_sets_runner_releases_url(
     juju: jubilant.Juju,
     configurator_garm: str,
@@ -1137,8 +1219,9 @@ def _wait_for_scaleset(
     name: str,
     *,
     image_id: str | None = None,
+    max_runners: int | None = None,
 ) -> dict:
-    """Wait until a named scaleset exists and optionally reflects a new image."""
+    """Wait until a named scaleset exists and optionally reflects a new image or capacity."""
     scaleset = _find_scaleset(_list_scalesets(base_url, token), name)
     assert scaleset is not None, f"Expected scaleset {name!r} to exist"
     if image_id is not None:
@@ -1146,6 +1229,11 @@ def _wait_for_scaleset(
         assert observed_image == image_id, (
             f"Expected scaleset {name!r} image/image_id to be {image_id!r}, "
             f"got {observed_image!r}"
+        )
+    if max_runners is not None:
+        assert scaleset.get("max_runners") == max_runners, (
+            f"Expected scaleset {name!r} max_runners to be {max_runners}, "
+            f"got {scaleset.get('max_runners')!r}"
         )
     return scaleset
 

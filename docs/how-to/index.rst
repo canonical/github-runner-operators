@@ -16,3 +16,4 @@ GARM configurator.
    Put GARM behind HAProxy with TLS termination <garm-haproxy-tls>
    Secure GARM and the GARM configurator <secure-garm>
    Configure the LXD provider <configure-lxd-provider>
+   Disable a runner scale set <disable-a-scaleset>
