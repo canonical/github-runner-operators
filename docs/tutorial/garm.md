@@ -111,9 +111,11 @@ in the firmware, or run the tutorial on a machine that provides it.
 
 ### Install Juju and Canonical Kubernetes
 
-GARM runs on Canonical Kubernetes. It also needs an ingress address that the runner virtual machine
-can reach: GARM derives its callback and metadata URLs from its ingress URL, and the in-cluster
-service address is not reachable from a runner.
+The GARM charm is a Kubernetes charm. It can run on MicroK8s, Canonical Kubernetes, or another
+Kubernetes cloud that Juju supports; this tutorial uses Canonical Kubernetes, which is the
+recommended choice. GARM also needs an ingress address that the runner virtual machine can reach:
+GARM derives its callback and metadata URLs from its ingress URL, and the in-cluster service
+address is not reachable from a runner.
 
 [Concierge](https://github.com/canonical/concierge) installs and configures Juju and Canonical
 Kubernetes. Create a Concierge configuration that pins the load balancer to this machine's address:
@@ -356,8 +358,10 @@ lxc file push ~/garm-tutorial/build-runner-image.sh \
 lxc exec garm-runner-image -- bash /root/build-runner-image.sh
 ```
 
-The version `2.338.2` is a pinned runner release. Replace it with a newer release if you prefer,
-but rebuild the image when you do.
+The version `2.338.2` is a pinned runner release. GitHub supports the latest runner release (n) and
+the previous release (n-1), and supports n-1 for 30 days after n is released. Use a supported
+release, and rebuild the image when the runner version falls out of support. See the
+[runner releases](https://github.com/actions/runner/releases).
 
 Stop the temporary virtual machine, publish it as an image, and remove the temporary machine:
 
