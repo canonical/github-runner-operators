@@ -73,7 +73,7 @@ The output must be 6.7 or later, for example:
 ```{terminal}
 :output-only:
 
-6.10.3
+6.10.3 LTS
 ```
 
 Initialize LXD. Skip this command if LXD is already initialized:
@@ -241,7 +241,7 @@ includes the ingress URL:
 App                 Version  Status   Scale  Charm              Channel        Rev  Address         Exposed  Message
 garm                         waiting      1  garm               latest/edge     95  10.152.183.123  no       Waiting for garm-configurator relation
 postgresql-k8s      16.14    active       1  postgresql-k8s     16/stable      927  10.152.183.82   no
-traefik-k8s                  active       1  traefik-k8s        latest/stable  253  10.152.183.50   no       Serving at http://192.168.1.10/garm-tutorial-garm
+traefik-k8s                  active       1  traefik-k8s        latest/stable  253  10.152.183.50   no       Serving at http://192.168.1.10
 ```
 
 The address in the traefik status message is the `HOST_IP` value from the Concierge configuration.
@@ -457,7 +457,7 @@ App                 Version  Status  Scale  Charm              Channel      Rev 
 garm                         active      1  garm               latest/edge   95  10.152.183.123  no
 garm-configurator            active      1  garm-configurator  latest/edge   87  10.152.183.87   no       Ready
 postgresql-k8s      16.14    active      1  postgresql-k8s     16/stable    927  10.152.183.82   no
-traefik-k8s                  active      1  traefik-k8s        latest/stable  253  10.152.183.50   no       Serving at http://192.168.1.10/garm-tutorial-garm
+traefik-k8s                  active      1  traefik-k8s        latest/stable  253  10.152.183.50   no       Serving at http://192.168.1.10
 
 Unit                   Workload  Agent  Address     Ports  Message
 garm-configurator/0*   active    idle   10.1.0.133         Ready
@@ -573,7 +573,7 @@ host address.
 not contain the LXD server certificate. Regenerate `server.crt` and update the secret.
 
 **The runner never registers with GitHub.** The runner must reach GARM's callback and metadata
-URLs. Check that the traefik status message starts with `http://<HOST_IP>/`, that no firewall
+URLs. Check that the traefik status message is `Serving at http://<HOST_IP>`, that no firewall
 blocks the runner network, and inspect `juju debug-log --include garm/0`.
 
 **GARM reports `GARM sync failed`.** GARM could not complete a call to GitHub. The usual causes are
