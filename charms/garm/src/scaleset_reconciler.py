@@ -141,6 +141,7 @@ class ScalesetSpec:
     max_runners: int
     entity_type: str
     entity_name: str
+    enabled: bool = True
     os_type: str = "linux"
     labels: list[str] = field(default_factory=list)
     runner_group: str = "Default"
@@ -435,13 +436,13 @@ class ScalesetReconciler:
     ) -> list[ScalesetProgress]:
         """Hand routing over to the current generation and drain the ones it replaced.
 
-        Workloads route by label, not by scaleset name, and GitHub only assigns jobs to
-        a scaleset holding a live listener session. So the replacement is brought up
-        first and only then is the old one disabled, which closes its session and leaves
-        the replacement as the sole holder of the labels they share. Any label carried by
-        both is served throughout — by one scaleset or the other, both fully functional —
-        so the changeover has no queue gap, and runners already mid-job are left to
-        finish rather than being killed.
+        Workloads route by label, not by scaleset name, and a scaleset with no live
+        listener session is assigned jobs it cannot pick up until the assignment times
+        out. So the replacement is brought up first and only then is the old one
+        disabled, which closes its session and leaves the replacement as the sole holder
+        of the labels they share. Any label carried by both is served throughout — by one
+        scaleset or the other, both fully functional — so the changeover has no queue
+        gap, and runners already mid-job are left to finish rather than being killed.
 
         Args:
             spec: The desired scaleset.
@@ -454,24 +455,23 @@ class ScalesetReconciler:
             One entry per replaced generation not yet gone.
         """
         # Read from `observed`, the snapshot taken before this pass's own create and
-        # update: the name is "seen enabled", not "is enabled now", and the difference
-        # is deliberate. A replacement this pass has just enabled is not yet serving —
-        # GARM restarts the listener asynchronously, so its GitHub message session may
-        # not exist for a while yet — and closing the predecessor's session before then
-        # leaves the labels they share unserved. Requiring an earlier pass to have seen
-        # it enabled buys GARM that interval, and covers the charm dying in between.
-        # The cost is one extra reconcile before a retirement that could have started
-        # this pass, which is the safe direction to be wrong in.
-        replacement_seen_enabled = (
+        # update: a replacement this pass has just enabled is not yet serving — GARM
+        # restarts listeners asynchronously — and closing the predecessor before its
+        # session exists leaves the labels they share unserved. Requiring an earlier
+        # pass to have seen it enabled buys that interval, and covers the charm dying
+        # in between; the cost is one extra reconcile, the safe direction to be wrong
+        # in. A disabled replacement runs at capacity zero and never accepts jobs, so
+        # there is nothing to hand over and the predecessor may retire at once.
+        predecessor_can_retire = (
             active_name in observed and observed[active_name].enabled is True
-        )
+        ) or not spec.enabled
 
         progress: list[ScalesetProgress] = []
         for name in family:
             old = observed.get(name)
             if name == active_name or old is None:
                 continue
-            if not replacement_seen_enabled:
+            if not predecessor_can_retire:
                 progress.append(
                     ScalesetProgress(spec.name, name, active_name, 0, Handover.PENDING)
                 )
@@ -1093,7 +1093,12 @@ class ScalesetReconciler:
                 "os_type": spec.os_type,
                 "min_idle_runners": spec.min_idle_runners,
                 "max_runners": spec.max_runners,
-                "enabled": True,
+                # A scaleset created while disabled carries enabled=false and
+                # its configured counts: GARM rejects max_runners=0 on create,
+                # so the zero-capacity shape the disable converges to (see
+                # _effective_counts) is reached by the next reconcile's update.
+                # GARM launches nothing for a disabled scaleset meanwhile.
+                "enabled": spec.enabled,
                 "labels": sorted(spec.labels),
                 "github_runner_group": spec.runner_group or None,
                 "enable_shell": spec.enable_shell,
@@ -1157,11 +1162,17 @@ class ScalesetReconciler:
         # persist and _needs_update would loop forever trying to converge.
         desired_extra = _effective_extra_specs(spec)
         extra_specs = desired_extra or ({} if observed.extra_specs else None)
+        min_idle_runners, max_runners = _effective_counts(spec)
         params = UpdateScaleSetParams(
             image=spec.image,
             flavor=spec.flavor,
-            min_idle_runners=spec.min_idle_runners,
-            max_runners=spec.max_runners,
+            min_idle_runners=min_idle_runners,
+            max_runners=max_runners,
+            # Always enabled, even for a disabled spec: the disable works by
+            # zeroing the counts above, and the listener must stay up to poll
+            # at capacity zero — an enabled=false scaleset closes its session,
+            # and GitHub keeps routing a fraction of jobs to a scaleset with
+            # no listener (see _effective_counts).
             enabled=True,
             runner_group=spec.runner_group or None,
             enable_shell=spec.enable_shell,
@@ -1186,11 +1197,20 @@ class ScalesetReconciler:
         # values are base64 like the desired ones — compare them encoded.
         observed_extra = observed.extra_specs or {}
         desired_extra = _effective_extra_specs(spec)
+        min_idle_runners, max_runners = _effective_counts(spec)
         return (
             observed.image != spec.image
             or observed.flavor != spec.flavor
-            or observed.max_runners != spec.max_runners
-            or observed.min_idle_runners != spec.min_idle_runners
+            # GARM tags the counts `omitempty`, so a zero-capacity scaleset
+            # reads back with the keys absent (None), not 0: a converged
+            # disabled scaleset must not read as drift.
+            or (observed.max_runners or 0) != max_runners
+            or (observed.min_idle_runners or 0) != min_idle_runners
+            # The desired enabled state is always true — a disable converges by
+            # zeroing the counts, never by GARM's flag (see _effective_counts).
+            # GARM tags Enabled `omitempty`, so a scaleset it holds disabled
+            # (one created while disabled, before the next pass zeroes it) reads
+            # back with no `enabled` key at all: anything but true is drift.
             or observed.enabled is not True
             or observed.github_runner_group != (spec.runner_group or None)
             or bool(observed.enable_shell) != spec.enable_shell
@@ -1382,6 +1402,34 @@ def _is_stale(updated_at: datetime | None) -> bool:
     if updated_at.tzinfo is None:
         updated_at = updated_at.replace(tzinfo=timezone.utc)
     return datetime.now(timezone.utc) - updated_at > MAX_JOB_RUNTIME
+
+
+def _effective_counts(spec: ScalesetSpec) -> tuple[int, int]:
+    """Build the (min_idle_runners, max_runners) a spec should produce.
+
+    A disabled spec converges to capacity zero, not to GARM's ``enabled``
+    flag: GARM's listener polls with ``X-ScaleSetMaxCapacity`` set to
+    ``max_runners``, so a zero-max scaleset advertises no capacity and GitHub
+    routes no jobs to it. An ``enabled=false`` scaleset closes its listener
+    instead, and GitHub still dispatches a fraction of jobs to a scaleset with
+    no listener — each behind a ~300 s hold before it re-routes (measured
+    through this GARM build: 1/10 jobs leaked when disabled, 0/10 at zero
+    capacity). Zeroing is only reachable on update — GARM rejects
+    ``max_runners=0`` on create — so a scaleset created while disabled is
+    created disabled with its configured counts and moved to zero on the next
+    reconcile. GARM launches nothing for either shape; only capacity zero
+    stops the routing.
+
+    Args:
+        spec: The desired scaleset.
+
+    Returns:
+        The (min_idle_runners, max_runners) to send: zeroed when the spec is
+        disabled, otherwise the configured counts.
+    """
+    if not spec.enabled:
+        return 0, 0
+    return spec.min_idle_runners, spec.max_runners
 
 
 def _effective_extra_specs(spec: ScalesetSpec) -> dict[str, object]:

@@ -195,6 +195,8 @@ class ScalesetConfig:
         labels: Comma-separated runner labels.
         runner_group: Runner group for org registration.
         enable_shell: Whether GARM's remote shell is enabled, as a boolean string.
+        enabled: Whether the scaleset is enabled, as a boolean string. An empty value means
+            unset, which consumers read as enabled so an older configurator keeps working.
         pre_install_scripts: JSON object of pre-install script name to script body.
         org: Organization the runners register to.
         repo: Repository the runners register to.
@@ -218,6 +220,7 @@ class ScalesetConfig:
     labels: str = ""
     runner_group: str = ""
     enable_shell: str = ""
+    enabled: str = ""
     pre_install_scripts: str = ""
     org: str = ""
     repo: str = ""

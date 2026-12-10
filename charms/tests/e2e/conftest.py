@@ -279,7 +279,7 @@ def deploy_e2e_scaleset_fixture(
     """Deploy garm-configurator with real tenant values and a unique run label.
 
     Creates Juju secrets for the password and private key, deploys the configurator,
-    configures a stable image name, integrates with GARM, and waits for the scaleset to register.
+    configures a stable image UUID, integrates with GARM, and waits for the scaleset to register.
     Returns the unique runner label that runners will register with.
     """
     app_name = "garm-configurator"
@@ -328,7 +328,7 @@ def deploy_e2e_scaleset_fixture(
         "github-app-private-key": private_key_secret,
         "name": label,
         "labels": label,
-        "image": required_env("E2E_RUNNER_IMAGE_NAME"),
+        "image": required_env("E2E_RUNNER_IMAGE_ID"),
         "flavor": os.environ.get("E2E_OPENSTACK_FLAVOR", "m1.small"),
         "os-arch": "amd64",
         "min-idle-runner": "0",

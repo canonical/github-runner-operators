@@ -95,10 +95,19 @@ class GarmConfiguratorCharm(ops.CharmBase):
         self._update_image_relation(state)
         self._configure_garm_relation(state)
 
+        # Surface the requested disabled state in the unit status: an operator
+        # should see it in `juju status` without reading the config, and the
+        # note describes the published intent, not an acknowledgement by garm.
+        disabled_note = (
+            "; scaleset disabled (zero capacity)" if not state.scaleset_config.enabled else ""
+        )
+
         if state.image_overrides_builder:
-            self.unit.status = ops.ActiveStatus("Ready; configured image overrides image builder")
+            self.unit.status = ops.ActiveStatus(
+                "Ready; configured image overrides image builder" + disabled_note
+            )
         elif state.image is not None:
-            self.unit.status = ops.ActiveStatus("Ready")
+            self.unit.status = ops.ActiveStatus("Ready" + disabled_note)
         elif state.image_relation is None:
             self.unit.status = ops.BlockedStatus("Missing image config or image builder relation")
         else:
@@ -205,6 +214,7 @@ class GarmConfiguratorCharm(ops.CharmBase):
                 labels=state.scaleset_config.labels,
                 runner_group=state.scaleset_config.runner_group,
                 enable_shell=str(state.scaleset_config.enable_shell).lower(),
+                enabled=str(state.scaleset_config.enabled).lower(),
                 pre_install_scripts=(
                     json.dumps({"pre_install.sh": pre_install}) if pre_install else ""
                 ),

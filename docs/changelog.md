@@ -10,7 +10,13 @@ Each revision is versioned by the date of the revision.
 
 ## 2026-12-08
 
+- `garm`: the GARM Grafana dashboard now only shows metrics from `garm` charm deployments, whatever their application name, so its panels no longer include matching metrics from other charms.
 - Update the GARM deployment tutorial to spawn real runners with the LXD provider. It installs LXD on the workstation, fronts GARM with a traefik ingress pinned to the host address, builds an LXD image with the GitHub Actions runner cached, configures an LXD-backed scale set, and runs a GitHub Actions workflow on the resulting virtual machine. The cached runner image is required because GARM's current agent-mode install can mistake its work directory for a cached runner. The OpenStack placeholder deployment is removed; the LXD how-to remains for remote servers and advanced configuration.
+
+## 2026-12-07
+
+- `garm`: support GARM runners on riscv64. The rock now ships garm-agent for riscv64, so these runners can use agent mode, and bumps `garm-provider-lxd` to v0.1.6, which accepts ppc64le, s390x and riscv64 instances. GitHub publishes no riscv64 runner binaries; GARM takes them from the default `runner-releases-url`, whose riscv64 build is experimental and self-contained, so runner images need no extra runtime.
+- `garm-configurator`: add the `enabled` option (default `true`). Setting it to `false` holds the scale set at zero runner capacity in GARM: its listener keeps polling with capacity 0, so GitHub Actions stops routing new jobs to it, idle runners are reaped, and runners mid-job finish. The configuration is kept, so `true` restores it. Upgrade `garm` before `garm-configurator`.
 
 ## 2026-12-04
 
@@ -19,6 +25,10 @@ Each revision is versioned by the date of the revision.
 ## 2026-12-02
 
 - `garm`: ship a GARM Grafana dashboard through the `grafana-dashboard` relation. It shows runner status, job status, active and new instances per provider, and runner and GitHub error rates, filtered by the Juju model, application and unit.
+
+## 2026-11-27
+
+- `docs`: add a how-to guide for putting GARM behind HAProxy with TLS termination, restricted metrics access, and a cross-model ingress relation.
 
 ## 2026-11-25
 
@@ -82,6 +92,7 @@ Each revision is versioned by the date of the revision.
 ## 2026-09-24
 
 - `garm-configurator`: accept IPv4 address ranges in `aproxy-exclude-addresses`, in addition to individual addresses and CIDR networks.
+- GARM E2E: rename the runner image secret and environment variable from `E2E_RUNNER_IMAGE_NAME` to `E2E_RUNNER_IMAGE_ID` to reflect its OpenStack image UUID value. Store the existing UUID under the new secret name before running the workflow; the old name is no longer read.
 
 ## 2026-09-23
 

@@ -1262,6 +1262,9 @@ class GarmCharm(paas_charm.go.Charm):
             labels=[label.strip() for label in scaleset.labels.split(",") if label.strip()],
             runner_group=scaleset.runner_group,
             enable_shell=scaleset.enable_shell == "true",
+            # Fail-safe: an absent or unrecognised value keeps the scaleset
+            # enabled — an accidental disable would stop CI job routing.
+            enabled=scaleset.enabled.strip().lower() != "false",
             pre_install_scripts=_parse_pre_install_scripts(scaleset.pre_install_scripts),
             template_id=template_id,
             runner_config=RunnerConfig.from_databag(dataclasses.asdict(scaleset)),

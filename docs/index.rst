@@ -31,11 +31,11 @@ In this documentation
     * - Get started
       - :doc:`Deploy GARM and configure a runner scale set <tutorial/garm>`
     * - Operations
-      - :ref:`Retrieve GARM administrator credentials <how_to_retrieve_garm_credentials>` | :ref:`Configure the LXD provider <how_to_configure_LXD_provider>`
+      - :ref:`Retrieve GARM administrator credentials <how_to_retrieve_garm_credentials>` | :ref:`Configure the LXD provider <how_to_configure_LXD_provider>` | :ref:`Disable a runner scale set <how_to_disable_a_scaleset>`
     * - Design
       - :ref:`Architecture overview <reference_charm_architecture_deployment>` | :ref:`Charm reference <reference_charm_reference>`
     * - Security
-      - :ref:`Overview <explanation_security>` | :ref:`Reference <reference_security>` | :ref:`Security event logging <reference_security_logs>` | :ref:`How to secure GARM <how_to_secure_garm>`
+      - :ref:`Overview <explanation_security>` | :ref:`Reference <reference_security>` | :ref:`Security event logging <reference_security_logs>` | :ref:`Put GARM behind HAProxy <how_to_garm_haproxy_tls>` | :ref:`How to secure GARM <how_to_secure_garm>`
     * - Releases
       - `Changelog <https://github.com/canonical/github-runner-operators/blob/main/docs/changelog.md>`_ | :doc:`Charm release and promotion process <explanation/charm-release-and-promotion>`
 

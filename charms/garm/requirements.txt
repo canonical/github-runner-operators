@@ -1,4 +1,4 @@
-ops==3.10.0
+ops==3.10.1
 paas-charm==1.12.3
 Jinja2==3.1.6
 tomli-w==1.2.0
@@ -9,4 +9,4 @@ pydantic==2.14.4
 typing-extensions==4.16.0
 owasp-logger==0.1.6
 # garm_configurator/v0.0.1
-garm-configurator-relation @ git+https://github.com/canonical/github-runner-operators.git@574d5fe1ebfd6fb9c61a6d31d90b3b2f070a9ec1#subdirectory=charms/garm-configurator/lib
+garm-configurator-relation @ git+https://github.com/canonical/github-runner-operators.git@0816e11cf58f49147a40755dfb484fe9b0a60d7c#subdirectory=charms/garm-configurator/lib
