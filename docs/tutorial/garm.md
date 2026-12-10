@@ -587,6 +587,12 @@ the first required option that is missing. Set that option in the `juju config` 
 **The workflow stays queued.** Check that the workflow uses `runs-on: tutorial`, matching the
 configured labels, and that the repository is the one the scale set was registered on.
 
+**`juju remove-application garm` reports success but leaves the unit in error.** The command
+returns immediately, then `garm/0` stays in `error: hook failed: "ingress-relation-broken"`,
+because the relation-broken handler restarts the workload after its database access is already
+revoked. The runner virtual machine is reclaimed, but the scale set stays registered on GitHub.
+Remove the whole model as described below instead of removing the application on its own.
+
 ## Clean up the environment
 
 Remove everything this tutorial created by destroying the model:
@@ -595,9 +601,9 @@ Remove everything this tutorial created by destroying the model:
 juju destroy-model garm-tutorial --destroy-storage
 ```
 
-Destroying the model takes GARM away before it has drained the scale set, so expect the runner
-virtual machine to outlive the model. Nothing reaps it afterwards, so check for it and remove it
-yourself:
+Juju removes the GARM unit without running its teardown hooks, so GARM never drains the scale set.
+Expect the runner virtual machine to outlive the model, and nothing to reap it afterwards. Check
+for it and remove it yourself:
 
 ```bash
 lxc list
