@@ -2449,9 +2449,33 @@ def test_a_refused_scaleset_delete_keeps_its_template_and_reports_unfinished():
     assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 0)]
 
 
+def test_a_refused_disable_on_drained_predecessor_defers_delete_and_reports_unfinished():
+    """
+    arrange: The old generation is drained at capacity zero, but GARM rejects disabling it.
+    act: Reconcile.
+    assert: The scaleset is not deleted — GARM rejects the delete of an enabled scaleset,
+        so attempting delete would fail; the unfinished changeover is reported so the
+        charm status does not claim convergence while the scaleset still exists.
+    """
+    zeroed = _generation(_LABELS_OLD, id=1, max_runners=None, min_idle_runners=None, template_id=2)
+    client = _TemplateTrackingClient(
+        providers=["openstack-demo"],
+        scalesets=[zeroed, _generation(_LABELS_NEW, id=2)],
+        templates=[_SYSTEM_TEMPLATE, _FakeTemplate(f"github_linux-{_OLD_NAME}", tid=2, data=b"x")],
+        instances={1: []},
+        update_scaleset_error=GarmApiError("scaleset is locked"),
+    )
+
+    progress = _reconcile(client, [_spec(labels=_LABELS_NEW)])
+
+    assert client.deleted == []
+    assert client.deleted_templates == []
+    assert progress == [ScalesetProgress("my-scaleset", _OLD_NAME, _NEW_NAME, 0)]
+
+
 def test_drain_past_the_deadline_removes_the_remaining_runner_directly():
     """
-    arrange: The old generation was disabled longer ago than any job can run, and still
+    arrange: The old generation was zeroed longer ago than any job can run, and still
         reports a runner (one GARM's own scale-down reaper never cleared).
     act: Reconcile.
     assert: The runner is handed a normal delete rather than the scaleset delete being
@@ -2463,7 +2487,9 @@ def test_drain_past_the_deadline_removes_the_remaining_runner_directly():
     client = FakeGarmClient(
         providers=["openstack-demo"],
         scalesets=[
-            _generation(_LABELS_OLD, id=1, enabled=False, updated_at=long_ago),
+            _generation(
+                _LABELS_OLD, id=1, max_runners=None, min_idle_runners=None, updated_at=long_ago
+            ),
             _generation(_LABELS_NEW, id=2),
         ],
         instances={1: 1},
@@ -2478,18 +2504,26 @@ def test_drain_past_the_deadline_removes_the_remaining_runner_directly():
 
 def test_drain_past_the_deadline_deletes_the_scaleset_once_removal_completes():
     """
-    arrange: The old generation was disabled longer ago than any job can run, and GARM
+    arrange: The old generation was zeroed longer ago than any job can run, and GARM
         has finished tearing down its last runner (asynchronously, after an earlier
         reconcile's removal request), so it now lists no instances.
     act: Reconcile.
-    assert: The scaleset and its template are deleted — GARM accepts the delete once it
-        lists no instances, closing the cleanup/retry sequence the deadline started.
+    assert: The scaleset is disabled and both it and its template are deleted — GARM
+        accepts the delete once it is disabled and lists no instances, closing the
+        cleanup/retry sequence the deadline started.
     """
     long_ago = datetime.now(timezone.utc) - DRAIN_DEADLINE * 2
     client = _TemplateTrackingClient(
         providers=["openstack-demo"],
         scalesets=[
-            _generation(_LABELS_OLD, id=1, enabled=False, updated_at=long_ago, template_id=2),
+            _generation(
+                _LABELS_OLD,
+                id=1,
+                max_runners=None,
+                min_idle_runners=None,
+                updated_at=long_ago,
+                template_id=2,
+            ),
             _generation(_LABELS_NEW, id=2),
         ],
         templates=[_SYSTEM_TEMPLATE, _FakeTemplate(f"github_linux-{_OLD_NAME}", tid=2, data=b"x")],
@@ -2498,6 +2532,9 @@ def test_drain_past_the_deadline_deletes_the_scaleset_once_removal_completes():
 
     progress = _reconcile(client, [_spec(labels=_LABELS_NEW)])
 
+    assert [(scaleset_id, params.enabled) for scaleset_id, params in client.updated] == [
+        (1, False)
+    ]
     assert client.deleted == [1]
     assert client.deleted_templates == [2]
     assert progress == []
@@ -2505,7 +2542,7 @@ def test_drain_past_the_deadline_deletes_the_scaleset_once_removal_completes():
 
 def test_drain_past_the_deadline_still_leaves_a_running_job_alone():
     """
-    arrange: The old generation was disabled longer ago than any job can run, but still
+    arrange: The old generation was zeroed longer ago than any job can run, but still
         reports a runner GARM's job-status stream marks as running one.
     act: Reconcile.
     assert: Direct removal past the deadline reuses the same job protection as the
@@ -2516,7 +2553,9 @@ def test_drain_past_the_deadline_still_leaves_a_running_job_alone():
     client = FakeGarmClient(
         providers=["openstack-demo"],
         scalesets=[
-            _generation(_LABELS_OLD, id=1, enabled=False, updated_at=long_ago),
+            _generation(
+                _LABELS_OLD, id=1, max_runners=None, min_idle_runners=None, updated_at=long_ago
+            ),
             _generation(_LABELS_NEW, id=2),
         ],
         instances={1: [{"name": "runner-1", "runner_status": "active"}]},
@@ -2531,7 +2570,7 @@ def test_drain_past_the_deadline_still_leaves_a_running_job_alone():
 
 def test_drain_within_the_deadline_still_waits_for_the_runners():
     """
-    arrange: The old generation was disabled recently and still has a runner.
+    arrange: The old generation was zeroed recently and still has a runner.
     act: Reconcile.
     assert: It is not deleted — the deadline is a backstop for stuck instances, and must
         not shorten a normal drain and cut a running job short.
@@ -2540,7 +2579,9 @@ def test_drain_within_the_deadline_still_waits_for_the_runners():
     client = FakeGarmClient(
         providers=["openstack-demo"],
         scalesets=[
-            _generation(_LABELS_OLD, id=1, enabled=False, updated_at=recently),
+            _generation(
+                _LABELS_OLD, id=1, max_runners=None, min_idle_runners=None, updated_at=recently
+            ),
             _generation(_LABELS_NEW, id=2),
         ],
         instances={1: 1},
@@ -2574,7 +2615,7 @@ def test_drain_deadline_handles_an_unusable_timestamp(updated_at, expect_removal
     client = FakeGarmClient(
         providers=["openstack-demo"],
         scalesets=[
-            _generation(_LABELS_OLD, id=1, enabled=False),
+            _generation(_LABELS_OLD, id=1, max_runners=None, min_idle_runners=None),
             _generation(_LABELS_NEW, id=2),
         ],
         instances={1: 1},
@@ -2669,24 +2710,36 @@ class _UnreachableWhenCounting(FakeGarmClient):
         raise GarmConnectionError("connection refused")
 
 
+class _UnreachableWhenDisabling(FakeGarmClient):
+    def update_scaleset(self, scaleset_id, params):
+        if params.enabled is False:
+            raise GarmConnectionError("connection refused")
+
+
 class _UnreachableWhenDeleting(FakeGarmClient):
     def delete_scaleset(self, scaleset_id):
         raise GarmConnectionError("connection refused")
 
 
 @pytest.mark.parametrize(
-    "client_class, old_enabled",
+    "client_class, old_overrides",
     [
-        (_UnreachableWhenRetiring, True),
-        (_UnreachableWhenCounting, False),
-        (_UnreachableWhenDeleting, False),
+        (_UnreachableWhenRetiring, {"enabled": True}),
+        (_UnreachableWhenCounting, {"enabled": False}),
+        (
+            _UnreachableWhenDisabling,
+            {"enabled": True, "max_runners": None, "min_idle_runners": None},
+        ),
+        (_UnreachableWhenDeleting, {"enabled": False}),
     ],
-    ids=["retiring", "counting-runners", "deleting"],
+    ids=["retiring", "counting-runners", "disabling", "deleting"],
 )
-def test_a_connection_error_during_a_drain_is_not_reported_as_progress(client_class, old_enabled):
+def test_a_connection_error_during_a_drain_is_not_reported_as_progress(
+    client_class, old_overrides
+):
     """
     arrange: A generation being retired or already draining, and a GARM that is unreachable
-        at each of the three calls the drain makes.
+        at each of the calls the drain makes.
     act: Reconcile.
     assert: The error propagates rather than being contained as a per-scaleset failure, so
         the charm reports the outage instead of a drain that is not actually advancing.
@@ -2696,7 +2749,7 @@ def test_a_connection_error_during_a_drain_is_not_reported_as_progress(client_cl
     client = client_class(
         providers=["openstack-demo"],
         scalesets=[
-            _generation(_LABELS_OLD, id=1, enabled=old_enabled),
+            _generation(_LABELS_OLD, id=1, **old_overrides),
             _generation(_LABELS_NEW, id=2),
         ],
     )

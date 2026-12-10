@@ -727,11 +727,11 @@ class ScalesetReconciler:
         return True
 
     def _disable(self, scaleset_id: int, name: str) -> bool:
-        """Stop a scaleset launching runners, before its existing ones are removed.
+        """Close a scaleset's listener session before delete or orphan runner removal.
 
         Args:
-            scaleset_id: Id of the scaleset being deleted.
-            name: Name of the scaleset being deleted, for logging.
+            scaleset_id: Id of the scaleset being disabled.
+            name: Name of the scaleset being disabled, for logging.
 
         Returns:
             Whether the scaleset is now disabled.
@@ -805,8 +805,8 @@ class ScalesetReconciler:
             if _is_running_job(instance):
                 # Deleting the runner here would fail the workflow job running on
                 # it, so it is left to finish and removed on a later pass along
-                # with the scaleset — which the disable above has already stopped
-                # sizing up, so no replacement is launched behind it.
+                # with the scaleset — which retirement (or the orphan disable above)
+                # has already stopped sizing up, so no replacement is launched behind it.
                 logger.info(
                     "Leaving runner %s of scaleset %s in place: still running a job"
                     " (will retry on the next reconcile)",
