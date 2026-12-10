@@ -146,6 +146,14 @@ static address for the tutorial: `HOST_IP` is also the LXD API address and the a
 certificate GARM pins. If the address changes, update the Concierge configuration, bootstrap the
 cluster again, and update LXD and the configurator as well.
 
+```{important}
+Canonical Kubernetes refuses to bootstrap while the `microk8s` snap is installed, and `kubectl`
+cannot be installed while MicroK8s owns the `kubectl` alias. Concierge reports only
+`failed to install K8s: context deadline exceeded`, so check for MicroK8s first if the next step
+fails. On a machine you want to keep MicroK8s on, run the tutorial in a virtual machine as
+described above, or deploy GARM on the existing MicroK8s instead of Canonical Kubernetes.
+```
+
 Install Concierge and apply the configuration:
 
 ```bash
@@ -587,29 +595,28 @@ Remove everything this tutorial created by destroying the model:
 juju destroy-model garm-tutorial --destroy-storage
 ```
 
-GARM drains the scale set and deletes the runner virtual machine before the model is removed. Check
-that no runner is left behind:
+Destroying the model takes GARM away before it has drained the scale set, so expect the runner
+virtual machine to outlive the model. Nothing reaps it afterwards, so check for it and remove it
+yourself:
 
 ```bash
 lxc list
-```
-
-If an instance remains, delete it:
-
-```bash
 lxc delete --force "<instance-name>"
 ```
 
 If you enabled the LXD HTTPS API and trusted the client certificate only for this tutorial, remove
-the trusted certificate and disable the API:
+the trusted certificate and disable the API. `lxc config trust remove` takes a fingerprint rather
+than the name given to `lxc config trust add`, so look the fingerprint up first:
 
 ```bash
-lxc config trust remove garm-configurator
+lxc config trust list
+lxc config trust remove "<fingerprint>"
 lxc config unset core.https_address
 ```
 
-The scale set registered on GitHub is removed along with GARM. If it is still listed under
-**Settings > Actions > Runners** afterwards, you can delete it from that page.
+For the same reason, the scale set and its runner stay registered on GitHub after the model is
+gone. Open the repository's **Settings > Actions > Runners** page and delete the
+`tutorial-scaleset-fe30030e` scale set from there.
 
 The GitHub App and the certificates are not managed by Juju, so remove them separately. Delete the
 GitHub App from its settings page, delete the downloaded private key, and delete the working
