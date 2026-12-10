@@ -25,7 +25,8 @@ set at zero capacity in GARM:
   simply disabled in GARM closes its message session instead, and GitHub still
   dispatches a fraction of jobs to a scale set with no session; each such job
   waits about five minutes before another scale set with the same labels picks
-  it up.
+  it up. See [GARM discussion #999](https://github.com/cloudbase/garm/discussions/999)
+  for the routing measurements.
 - GARM stops launching new runners for the scale set.
 - Idle runners are reaped, because the scale-down target is zero. Runners that
   are mid-job are left to finish.

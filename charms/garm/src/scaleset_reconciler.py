@@ -569,7 +569,8 @@ class ScalesetReconciler:
         Zeroing keeps the scaleset enabled: its listener session stays up polling at
         ``X-ScaleSetMaxCapacity: 0``, so GitHub routes it no new jobs — the shape the
         scale set routing experiment measured leak-free, where an enabled=false
-        scaleset with no listener still received a fraction of assignments. GARM's
+        scaleset with no listener still received a fraction of assignments (see
+        https://github.com/cloudbase/garm/discussions/999). GARM's
         handleScaleDown then reaps idle runners but skips RunnerActive, so a runner
         mid-job finishes instead of being killed. The scaleset is disabled and deleted
         only once it reports no runners — see ``_advance_retirement``.
