@@ -15,6 +15,7 @@ Each revision is versioned by the date of the revision.
 ## 2026-12-08
 
 - `garm`: the GARM Grafana dashboard now only shows metrics from `garm` charm deployments, whatever their application name, so its panels no longer include matching metrics from other charms.
+- Update the GARM deployment tutorial to spawn real runners with the LXD provider. It installs LXD on the workstation, fronts GARM with a traefik ingress pinned to the host address, builds an LXD image with the GitHub Actions runner cached, configures an LXD-backed scale set, and runs a GitHub Actions workflow on the resulting virtual machine. The cached runner image is required because GARM's current agent-mode install can mistake its work directory for a cached runner. The OpenStack placeholder deployment is removed; the LXD how-to remains for remote servers and advanced configuration.
 
 ## 2026-12-07
 

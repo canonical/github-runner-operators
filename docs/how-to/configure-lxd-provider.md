@@ -30,16 +30,23 @@ in the ``latest/edge`` and ``6/edge`` channels. Ubuntu images such as
 ## What you'll need
 
 - A ``garm`` application deployed with PostgreSQL and a newly deployed,
-  unconfigured ``garm-configurator`` application. Use the
-  {ref}`deployment tutorial <tutorial_garm>` for GARM and PostgreSQL only;
-  do not reuse its OpenStack-configured configurator.
+  unconfigured ``garm-configurator`` application. The
+  {ref}`deployment tutorial <tutorial_garm>` deploys a local LXD-backed scale
+  set. For a remote LXD server, deploy a separate configurator for the new scale
+  set rather than reusing the one it configured.
 - An LXD server running 6.7 or later, reachable over HTTPS from the Kubernetes
   cluster that runs GARM.
 - An existing LXD project and profile for the runners. The built-in ``default``
   project and ``default`` profile are sufficient to start.
+- An LXD image with the GitHub Actions runner cached at
+  ``/home/runner/actions-runner``. Stock Ubuntu images do not include the runner;
+  the {ref}`deployment tutorial <tutorial_garm>` shows how to build one.
 - A GitHub App ID, installation ID, and private key. The GitHub App must be
   installed on the organization or repository that will own the scale set.
 - Permission to change Juju configuration and create Juju secrets.
+
+In every Juju command below, replace ``garm-configurator`` with the name of the new configurator
+application. This keeps the tutorial's existing local scale set unchanged.
 
 ## Enable the LXD HTTPS API
 
@@ -107,13 +114,15 @@ and leave the ``lxd-server-certificate`` option unset.
 The client certificate, client key, LXD server certificate, and GitHub App
 private key are passed as Juju secrets. Create them and grant them to the
 configurator. Capture the secret URIs printed by ``juju add-secret``. Replace
-``github-app.pem`` with the path to your GitHub App private key:
+``github-app.pem`` with the path to your GitHub App private key. Keep the certificate and key files
+under your home directory: the strictly confined Juju snap cannot read files in ``/tmp``.
+The ``value#file`` syntax reads each file without exposing its contents in process arguments:
 
 ```bash
-CERT=$(juju add-secret garm-lxd-client-cert value="$(cat client.crt)" | tail -1)
-KEY=$(juju add-secret garm-lxd-client-key value="$(cat client.key)" | tail -1)
-SRV=$(juju add-secret garm-lxd-server-cert value="$(cat server.crt)" | tail -1)
-GHKEY=$(juju add-secret garm-github-app-key value="$(cat github-app.pem)" | tail -1)
+CERT=$(juju add-secret garm-lxd-client-cert value#file=client.crt | tail -1)
+KEY=$(juju add-secret garm-lxd-client-key value#file=client.key | tail -1)
+SRV=$(juju add-secret garm-lxd-server-cert value#file=server.crt | tail -1)
+GHKEY=$(juju add-secret garm-github-app-key value#file=github-app.pem | tail -1)
 
 for secret in "$CERT" "$KEY" "$SRV" "$GHKEY"; do
   juju grant-secret "$secret" garm-configurator
@@ -123,6 +132,13 @@ done
 Skip ``SRV`` when the LXD server certificate is publicly trusted.
 
 ## Configure the configurator
+
+```{note}
+GARM's runner install script treats an existing ``/home/runner/actions-runner``
+directory as a cached runner and skips the download. Stock images do not include
+the GitHub Actions runner, so use an image with the runner cached at that path.
+The {ref}`deployment tutorial <tutorial_garm>` shows how to build one.
+```
 
 Set the LXD provider options and the scale set fields. The following example
 creates an organization-level scale set. Use ``repo`` instead of ``org`` for a
@@ -143,7 +159,7 @@ juju config garm-configurator \
   name=garm-lxd-runners \
   flavor=default \
   os-arch=amd64 \
-  image=ubuntu:24.04 \
+  image=garm-runner-24.04 \
   min-idle-runner=1 \
   max-runner=5 \
   labels=lxd,ubuntu \
@@ -167,8 +183,9 @@ The scale set options also apply:
 
 - ``flavor`` is the name of an existing LXD profile in the project. Use
   ``default`` for the built-in profile.
-- ``image`` is an LXD image reference: ``ubuntu:24.04`` from the default
-  ``ubuntu`` simplestreams remote, a local image alias, or an image fingerprint.
+- ``image`` is the alias of an image with the GitHub Actions runner cached at
+  ``/home/runner/actions-runner``. The alias must exist on the LXD server. An
+  image fingerprint also works.
 - ``os-arch`` must match the image architecture: ``amd64``, ``arm64``,
   ``arm``, ``ppc64le``, ``s390x`` or ``riscv64``. RISC-V virtual machines have
   no secure boot firmware, so keep ``lxd-secure-boot`` disabled for
