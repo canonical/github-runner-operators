@@ -587,11 +587,17 @@ the first required option that is missing. Set that option in the `juju config` 
 **The workflow stays queued.** Check that the workflow uses `runs-on: tutorial`, matching the
 configured labels, and that the repository is the one the scale set was registered on.
 
-**`juju remove-application garm` reports success but leaves the unit in error.** The command
-returns immediately, then `garm/0` stays in `error: hook failed: "ingress-relation-broken"`,
-because the relation-broken handler restarts the workload after its database access is already
-revoked. The runner virtual machine is reclaimed, but the scale set stays registered on GitHub.
-Remove the whole model as described below instead of removing the application on its own.
+**Resources are left behind after removing the model.** Teardown does not always complete today, so
+the runner virtual machine and its GitHub registration can outlive the model. Removing the `garm`
+application on its own does not help. Delete whatever remains by hand:
+
+```bash
+lxc list
+lxc delete --force "<instance-name>"
+```
+
+Then open the repository's **Settings > Actions > Runners** page and delete the scale set, named
+`tutorial-scaleset` followed by a label hash, along with any runner still listed under it.
 
 ## Clean up the environment
 
@@ -601,14 +607,15 @@ Remove everything this tutorial created by destroying the model:
 juju destroy-model garm-tutorial --destroy-storage
 ```
 
-Juju removes the GARM unit without running its teardown hooks, so GARM never drains the scale set.
-Expect the runner virtual machine to outlive the model, and nothing to reap it afterwards. Check
-for it and remove it yourself:
+Then check that nothing is left behind, both in LXD and on the repository's
+**Settings > Actions > Runners** page:
 
 ```bash
 lxc list
-lxc delete --force "<instance-name>"
 ```
+
+If the virtual machine, a runner, or the scale set is still there, see
+[Troubleshooting](#tutorial_troubleshooting).
 
 If you enabled the LXD HTTPS API and trusted the client certificate only for this tutorial, remove
 the trusted certificate and disable the API. `lxc config trust remove` takes a fingerprint rather
@@ -619,10 +626,6 @@ lxc config trust list
 lxc config trust remove "<fingerprint>"
 lxc config unset core.https_address
 ```
-
-For the same reason, the scale set and its runner stay registered on GitHub after the model is
-gone. Open the repository's **Settings > Actions > Runners** page and delete the
-`tutorial-scaleset-fe30030e` scale set from there.
 
 The GitHub App and the certificates are not managed by Juju, so remove them separately. Delete the
 GitHub App from its settings page, delete the downloaded private key, and delete the working
