@@ -1,0 +1,39 @@
+name: PS7 staging GARM test
+run-name: "PS7 GARM test: ${{ inputs.test-id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner-label:
+        description: Unique staging runner label
+        required: true
+        type: string
+      test-id:
+        description: Unique identifier for this test
+        required: true
+        type: string
+      hold-seconds:
+        description: Number of seconds to keep the runner busy (0-1200)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  test:
+    runs-on: "${{ inputs.runner-label }}"
+    timeout-minutes: 30
+    steps:
+      - name: Record runner and remain busy
+        shell: bash
+        env:
+          HOLD_SECONDS: "${{ inputs.hold-seconds }}"
+        run: |
+          set -euo pipefail
+          [[ "$HOLD_SECONDS" =~ ^[0-9]+$ ]]
+          (( HOLD_SECONDS <= 1200 ))
+          date -u +'%FT%TZ'
+          echo "runner=$RUNNER_NAME"
+          echo "host=$(hostname)"
+          sleep "$HOLD_SECONDS"
+          date -u +'%FT%TZ'
