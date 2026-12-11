@@ -106,8 +106,10 @@ class Handover(enum.Enum):
 
     Attributes:
         PENDING: The replacement is not up yet, so the predecessor must stay enabled.
-        FAILED: GARM refused to disable the predecessor; the next reconcile retries.
-        DONE: The predecessor is disabled and the replacement holds their shared labels.
+        FAILED: GARM refused to zero the predecessor's capacity; the next reconcile
+            retries.
+        DONE: The predecessor is at capacity zero and draining; the replacement holds
+            their shared labels.
     """
 
     # Both unfinished states leave the predecessor enabled and serving jobs, so nothing
@@ -438,11 +440,13 @@ class ScalesetReconciler:
 
         Workloads route by label, not by scaleset name, and a scaleset with no live
         listener session is assigned jobs it cannot pick up until the assignment times
-        out. So the replacement is brought up first and only then is the old one
-        disabled, which closes its session and leaves the replacement as the sole holder
-        of the labels they share. Any label carried by both is served throughout — by one
-        scaleset or the other, both fully functional — so the changeover has no queue
-        gap, and runners already mid-job are left to finish rather than being killed.
+        out. So the replacement is brought up first and only then is the old one moved
+        to capacity zero: it stays enabled, its listener keeps polling at capacity zero
+        and GitHub routes it no jobs, while the replacement serves every label they
+        share. Any label carried by both is served throughout, so the changeover has no
+        queue gap, and runners already mid-job are left to finish rather than being
+        killed. Once a drained predecessor reports no runners it is disabled and
+        deleted.
 
         Args:
             spec: The desired scaleset.
@@ -456,12 +460,13 @@ class ScalesetReconciler:
         """
         # Read from `observed`, the snapshot taken before this pass's own create and
         # update: a replacement this pass has just enabled is not yet serving — GARM
-        # restarts listeners asynchronously — and closing the predecessor before its
-        # session exists leaves the labels they share unserved. Requiring an earlier
-        # pass to have seen it enabled buys that interval, and covers the charm dying
-        # in between; the cost is one extra reconcile, the safe direction to be wrong
-        # in. A disabled replacement runs at capacity zero and never accepts jobs, so
-        # there is nothing to hand over and the predecessor may retire at once.
+        # restarts listeners asynchronously — and retiring the predecessor before its
+        # replacement's session exists leaves the labels they share unserved. Requiring
+        # an earlier pass to have seen it enabled buys that interval, and covers the
+        # charm dying in between; the cost is one extra reconcile, the safe direction
+        # to be wrong in. A disabled replacement never accepts jobs either way, so
+        # there is nothing to hand over and the predecessor may be retired at once:
+        # zeroed now, it stops taking assignments while any runners it has drain.
         predecessor_can_retire = (
             active_name in observed and observed[active_name].enabled is True
         ) or not spec.enabled
@@ -508,11 +513,15 @@ class ScalesetReconciler:
         """
         # Truthy, not `is not False`: GARM tags Enabled `omitempty`, so a disabled
         # scaleset comes back with no `enabled` key at all and the client reads None.
-        if old.enabled:
+        # A predecessor already at capacity zero needs no further write, so the
+        # zeroing happens exactly once: GARM tags both counts `omitempty` too, and a
+        # zeroed scaleset reads back with the keys absent.
+        if old.enabled and not _capacity_zeroed(old):
             if not self._retire(old):
-                # It is still enabled, so its session is still open and nothing is
-                # draining: report the stalled hand-over rather than a runner count,
-                # which would read as a changeover that is quietly making progress.
+                # It is still enabled and serving at its configured counts, so its
+                # session is still open and nothing is draining: report the stalled
+                # hand-over rather than a runner count, which would read as a
+                # changeover that is quietly making progress.
                 return ScalesetProgress(spec.name, name, active_name, 0, Handover.FAILED)
             return ScalesetProgress(spec.name, name, active_name, self._remaining_runners(old))
         remaining = self._remaining_runners(old)
@@ -539,6 +548,15 @@ class ScalesetReconciler:
                 # pass's delete a certain 400; wait for the next reconcile to see it
                 # cleared.
                 return ScalesetProgress(spec.name, name, active_name, remaining)
+        # GARM rejects the delete of a scaleset that is still enabled, so the drained
+        # predecessor is disabled here — and only here: disabling one that still owns
+        # runners would leave them registered with no listener, and GitHub keeps
+        # dispatching a fraction of jobs to such a scaleset (the leak the capacity-zero
+        # drain exists to avoid). With the runners gone the disable closes the session
+        # for good, and the delete can follow in this same pass.
+        if old.enabled and old.id is not None:
+            if not self._disable(old.id, name):
+                return ScalesetProgress(spec.name, name, active_name, remaining)
         if not self._delete_drained(old, templates):
             # Keep reporting it: a scaleset GARM refused to delete is still on
             # GitHub, so the replacement has not actually converged yet.
@@ -546,19 +564,23 @@ class ScalesetReconciler:
         return None
 
     def _retire(self, scaleset: ScaleSet) -> bool:
-        """Disable a replaced scaleset and stop it launching runners.
+        """Move a replaced scaleset to capacity zero and stop it launching runners.
 
-        Disabling closes its listener session, handing the shared labels to the
-        replacement. GARM's handleScaleDown then reaps idle runners but skips
-        RunnerActive, so a runner mid-job finishes instead of being killed. The
-        second call is defensive: GARM rejects max_runners=0 on create only.
+        Zeroing keeps the scaleset enabled: its listener session stays up polling at
+        ``X-ScaleSetMaxCapacity: 0``, so GitHub routes it no new jobs — the shape the
+        scale set routing experiment measured leak-free, where an enabled=false
+        scaleset with no listener still received a fraction of assignments (see
+        https://github.com/cloudbase/garm/discussions/999). GARM's
+        handleScaleDown then reaps idle runners but skips RunnerActive, so a runner
+        mid-job finishes instead of being killed. The scaleset is disabled and deleted
+        only once it reports no runners — see ``_advance_retirement``.
 
         Args:
             scaleset: The replaced scaleset.
 
         Returns:
-            Whether the scaleset is now disabled. False leaves both generations
-            enabled and their min_idle_runners doubled, so the caller must report the
+            Whether the zero-capacity update was accepted. False leaves the predecessor
+            enabled and serving at its configured counts, so the caller must report the
             changeover as stalled rather than as a drain in progress.
 
         Raises:
@@ -567,35 +589,25 @@ class ScalesetReconciler:
         if scaleset.id is None:
             logger.warning("Scaleset %s has no id; cannot retire it", scaleset.name)
             return False
-        logger.info("Retiring replaced scaleset %s (id=%s)", scaleset.name, scaleset.id)
+        logger.info(
+            "Retiring replaced scaleset %s (id=%s) to capacity zero", scaleset.name, scaleset.id
+        )
         try:
             self._client.update_scaleset(
                 scaleset.id,
-                UpdateScaleSetParams(enabled=False, min_idle_runners=0, max_runners=0),
+                UpdateScaleSetParams(enabled=True, min_idle_runners=0, max_runners=0),
             )
             return True
         except GarmConnectionError:
             raise
         except GarmApiError as exc:
             logger.warning(
-                "Could not zero runner counts on scaleset %s; disabling only: %s",
-                scaleset.name,
-                exc,
-            )
-        try:
-            self._client.update_scaleset(
-                scaleset.id, UpdateScaleSetParams(enabled=False, min_idle_runners=0)
-            )
-        except GarmConnectionError:
-            raise
-        except GarmApiError as exc:
-            logger.warning(
-                "Could not disable scaleset %s (will retry on next reconcile): %s",
+                "Could not zero runner counts on replaced scaleset %s (will retry on next"
+                " reconcile): %s",
                 scaleset.name,
                 exc,
             )
             return False
-        return True
 
     def _remaining_runners(self, scaleset: ScaleSet) -> int:
         """Return how many runners a scaleset still has.
@@ -716,11 +728,11 @@ class ScalesetReconciler:
         return True
 
     def _disable(self, scaleset_id: int, name: str) -> bool:
-        """Stop a scaleset launching runners, before its existing ones are removed.
+        """Close a scaleset's listener session before delete or orphan runner removal.
 
         Args:
-            scaleset_id: Id of the scaleset being deleted.
-            name: Name of the scaleset being deleted, for logging.
+            scaleset_id: Id of the scaleset being disabled.
+            name: Name of the scaleset being disabled, for logging.
 
         Returns:
             Whether the scaleset is now disabled.
@@ -794,8 +806,8 @@ class ScalesetReconciler:
             if _is_running_job(instance):
                 # Deleting the runner here would fail the workflow job running on
                 # it, so it is left to finish and removed on a later pass along
-                # with the scaleset — which the disable above has already stopped
-                # sizing up, so no replacement is launched behind it.
+                # with the scaleset — which retirement (or the orphan disable above)
+                # has already stopped sizing up, so no replacement is launched behind it.
                 logger.info(
                     "Leaving runner %s of scaleset %s in place: still running a job"
                     " (will retry on the next reconcile)",
@@ -1305,12 +1317,14 @@ def _drain_deadline_passed(scaleset: ScaleSet) -> bool:
 
     Returns:
         True once ``DRAIN_DEADLINE`` has elapsed since GARM last wrote the scaleset —
-        which, for a retired one, is the moment it was disabled: the only writes to that
-        row while it drains would come from the listener's message handler
-        (``SetScaleSetLastMessageID`` / ``SetScaleSetDesiredRunnerCount``), and disabling
-        stopped the listener. ``handleAutoScale`` keeps running but writes instances, a
-        separate table. False when GARM reports no timestamp: an unknown drain age must
-        never read as an expired one.
+        which, for a retired one, is the moment its capacity was zeroed: the listener
+        stays up while it drains, but at capacity zero GitHub routes it no jobs, so no
+        runner-request messages arrive for the listener's message handler
+        (``SetScaleSetLastMessageID`` / ``SetScaleSetDesiredRunnerCount``) to write with.
+        ``handleAutoScale`` keeps running but writes instances, a separate table. A
+        message that did slip through and advance the row would only push the deadline
+        back — the safe direction, never a shortened drain. False when GARM reports no
+        timestamp: an unknown drain age must never read as an expired one.
     """
     retired_at = scaleset.updated_at
     if retired_at is None:
@@ -1402,6 +1416,23 @@ def _is_stale(updated_at: datetime | None) -> bool:
     if updated_at.tzinfo is None:
         updated_at = updated_at.replace(tzinfo=timezone.utc)
     return datetime.now(timezone.utc) - updated_at > MAX_JOB_RUNTIME
+
+
+def _capacity_zeroed(scaleset: ScaleSet) -> bool:
+    """Return whether GARM reports a scaleset at capacity zero.
+
+    GARM tags both counts `omitempty`, so a zeroed scaleset reads back with the keys
+    absent (None) rather than 0 — the same read-back ``_needs_update`` accounts for
+    when it detects drift. Used to retire a replaced generation exactly once: the
+    zeroing update is only re-issued while the observed counts are not yet zero.
+
+    Args:
+        scaleset: The scaleset as GARM reports it.
+
+    Returns:
+        True when both counts read back zero or absent.
+    """
+    return not (scaleset.max_runners or 0) and not (scaleset.min_idle_runners or 0)
 
 
 def _effective_counts(spec: ScalesetSpec) -> tuple[int, int]:
