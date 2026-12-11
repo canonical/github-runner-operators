@@ -591,7 +591,7 @@ configured labels, and that the repository is the one the scale set was register
 **Resources are left behind after removing the model.** Teardown does not always complete today, so
 the runner virtual machine and its GitHub registration can outlive the model. Removing the `garm`
 application on its own can also fail during relation teardown. This is tracked in
-[issue #506](https://github.com/canonical/github-runner-operators/issues/506); if that issue is
+[issue #332](https://github.com/canonical/github-runner-operators/issues/332); if that issue is
 closed, teardown may already clean up on its own. Delete whatever remains by hand:
 
 ```bash
