@@ -325,11 +325,12 @@ paste the URIs into the configuration command below and set `HOST_IP` again.
 ### Build a cached runner image
 
 ```{caution}
-The stock `ubuntu:24.04` image does not include the GitHub Actions runner. GARM's runner install
-script treats an existing `/home/runner/actions-runner` directory as a cached runner and skips the
-download. When the agent has already created that directory, the runner never starts. Until the
-install path handles that case, build an image with the runner cached at that path and use its
-alias as the `image` value.
+A runner started from the stock `ubuntu:24.04` image never installs the GitHub Actions runner, so
+it stays offline and runs no jobs. Until that is fixed, build an image with the runner cached at
+`/home/runner/actions-runner` and use its alias as the `image` value. This step exists only for
+that reason: it is tracked in
+[issue #505](https://github.com/canonical/github-runner-operators/issues/505), so if that issue is
+closed, check whether a stock image works and you can skip this section.
 ```
 
 Launch a temporary virtual machine and install the GitHub Actions runner in it:
@@ -589,7 +590,9 @@ configured labels, and that the repository is the one the scale set was register
 
 **Resources are left behind after removing the model.** Teardown does not always complete today, so
 the runner virtual machine and its GitHub registration can outlive the model. Removing the `garm`
-application on its own does not help. Delete whatever remains by hand:
+application on its own does not help. This is tracked in
+[issue #506](https://github.com/canonical/github-runner-operators/issues/506); if that issue is
+closed, teardown may already clean up on its own. Delete whatever remains by hand:
 
 ```bash
 lxc list
