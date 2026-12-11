@@ -45,6 +45,9 @@ in the ``latest/edge`` and ``6/edge`` channels. Ubuntu images such as
   installed on the organization or repository that will own the scale set.
 - Permission to change Juju configuration and create Juju secrets.
 
+In every Juju command below, replace ``garm-configurator`` with the name of the new configurator
+application. This keeps the tutorial's existing local scale set unchanged.
+
 ## Enable the LXD HTTPS API
 
 The provider connects to the LXD API over HTTPS. Enable it on the LXD server:
@@ -111,13 +114,15 @@ and leave the ``lxd-server-certificate`` option unset.
 The client certificate, client key, LXD server certificate, and GitHub App
 private key are passed as Juju secrets. Create them and grant them to the
 configurator. Capture the secret URIs printed by ``juju add-secret``. Replace
-``github-app.pem`` with the path to your GitHub App private key:
+``github-app.pem`` with the path to your GitHub App private key. Keep the certificate and key files
+under your home directory: the strictly confined Juju snap cannot read files in ``/tmp``.
+The ``value#file`` syntax reads each file without exposing its contents in process arguments:
 
 ```bash
-CERT=$(juju add-secret garm-lxd-client-cert value="$(cat client.crt)" | tail -1)
-KEY=$(juju add-secret garm-lxd-client-key value="$(cat client.key)" | tail -1)
-SRV=$(juju add-secret garm-lxd-server-cert value="$(cat server.crt)" | tail -1)
-GHKEY=$(juju add-secret garm-github-app-key value="$(cat github-app.pem)" | tail -1)
+CERT=$(juju add-secret garm-lxd-client-cert value#file=client.crt | tail -1)
+KEY=$(juju add-secret garm-lxd-client-key value#file=client.key | tail -1)
+SRV=$(juju add-secret garm-lxd-server-cert value#file=server.crt | tail -1)
+GHKEY=$(juju add-secret garm-github-app-key value#file=github-app.pem | tail -1)
 
 for secret in "$CERT" "$KEY" "$SRV" "$GHKEY"; do
   juju grant-secret "$secret" garm-configurator

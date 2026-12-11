@@ -308,9 +308,9 @@ Juju secrets. Create them and grant them to the configurator. Replace the path w
 private key:
 
 ```bash
-CERT=$(juju add-secret lxd-client-cert value="$(cat client.crt)" | tail -1)
-KEY=$(juju add-secret lxd-client-key value="$(cat client.key)" | tail -1)
-SRV=$(juju add-secret lxd-server-cert value="$(cat server.crt)" | tail -1)
+CERT=$(juju add-secret lxd-client-cert value#file=client.crt | tail -1)
+KEY=$(juju add-secret lxd-client-key value#file=client.key | tail -1)
+SRV=$(juju add-secret lxd-server-cert value#file=server.crt | tail -1)
 GHKEY=$(juju add-secret github-app-private-key value#file="$HOME/your-app.private-key.pem" | tail -1)
 
 for secret in "$CERT" "$KEY" "$SRV" "$GHKEY"; do
@@ -619,6 +619,13 @@ lxc list
 
 If the virtual machine, a runner, or the scale set is still there, see
 [Troubleshooting](#tutorial_troubleshooting).
+
+After removing the runner virtual machines, delete the cached image and its alias. Juju does not
+manage this image, and leaving the alias would prevent you from publishing it again on a repeat run:
+
+```bash
+lxc image delete garm-runner-24.04
+```
 
 If you enabled the LXD HTTPS API and trusted the client certificate only for this tutorial, remove
 the trusted certificate and disable the API. `lxc config trust remove` takes a fingerprint rather
