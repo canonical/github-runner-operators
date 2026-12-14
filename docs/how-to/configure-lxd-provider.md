@@ -35,6 +35,8 @@ in the ``latest/edge`` and ``6/edge`` channels. Ubuntu images such as
   set rather than reusing the one it configured.
 - An LXD server running 6.7 or later, reachable over HTTPS from the Kubernetes
   cluster that runs GARM.
+- A GARM ingress URL reachable from runner virtual machines on the LXD server. GARM uses this URL
+  for runner callbacks and metadata.
 - An existing LXD project and profile for the runners. The built-in ``default``
   project and ``default`` profile are sufficient to start.
 - An image available on the LXD server with the GitHub Actions runner cached at
@@ -205,11 +207,14 @@ juju config garm-lxd-configurator \
   image=garm-runner-24.04 \
   min-idle-runner=1 \
   max-runner=5 \
+  enable-shell=false \
   labels=lxd,ubuntu \
   org="<organization>"
 ```
 
 If you skipped the server certificate, omit the ``lxd-server-certificate`` line.
+The example disables GARM's remote shell so it works with the tutorial's HTTP ingress. Enable the
+shell only when GARM uses HTTPS and you need remote shell access.
 
 The options specific to LXD are:
 
