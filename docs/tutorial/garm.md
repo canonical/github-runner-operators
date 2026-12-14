@@ -386,7 +386,7 @@ lxc file push ~/garm-tutorial/build-runner-image.sh \
 lxc exec garm-runner-image -- bash /root/build-runner-image.sh "$RUNNER_VERSION"
 
 lxc stop garm-runner-image
-lxc publish garm-runner-image --alias garm-runner-24.04
+lxc publish garm-runner-image --alias garm-runner-24.04 --reuse
 lxc delete garm-runner-image
 BUILD_IMAGE
 ```
@@ -394,6 +394,8 @@ BUILD_IMAGE
 The script resolves the latest runner release once, prints its version, and downloads that
 version's AMD64 archive. Rebuild the cached image when its runner version is deprecated by GitHub;
 the alias continues to refer to the version you cached, even after a new release is published.
+On a rebuild, `--reuse` replaces the previous image and points the alias at the refreshed image.
+Existing runner instances keep their current disks; new runners use the refreshed image.
 See GitHub's
 [runner software update policy](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/communicating-with-self-hosted-runners#runner-software-updates-on-self-hosted-runners).
 
@@ -651,7 +653,7 @@ If the virtual machine, a runner, or the scale set is still there, see
 [Troubleshooting](#tutorial_troubleshooting).
 
 After removing the runner virtual machines, delete the cached image and its alias. Juju does not
-manage this image, and leaving the alias would prevent you from publishing it again on a repeat run:
+manage this image:
 
 ```bash
 lxc image delete garm-runner-24.04
