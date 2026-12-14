@@ -8,9 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-14
+
+- `garm`: build all Go components with Go 1.27, matching the LXD provider's minimum version. This fixes rock builds selecting Go 1.26 from conflicting build-snap channels in the shared build environment.
+
+## 2026-12-10
+
+- `garm`: retire a replaced scale set generation at capacity zero instead of disabling it. An `enabled=false` scale set closes GARM's listener, but GitHub still routes a fraction of jobs to it, where they wait until timeout; keeping the scale set enabled at zero capacity routes none. The predecessor is disabled and deleted only once it reports no runners, so a running job is never cut short. See [GARM discussion #999](https://github.com/cloudbase/garm/discussions/999).
+
 ## 2026-12-08
 
 - `garm`: the GARM Grafana dashboard now only shows metrics from `garm` charm deployments, whatever their application name, so its panels no longer include matching metrics from other charms.
+- Update the GARM deployment tutorial to spawn real runners with the LXD provider. It installs LXD on the workstation, fronts GARM with Gateway API Integrator using the host address, builds an LXD image with the latest GitHub Actions runner cached, configures an LXD-backed scale set, and runs a GitHub Actions workflow on the resulting virtual machine. The cached runner image is required because GARM's current agent-mode install can mistake its work directory for a cached runner. The OpenStack placeholder deployment is removed; the LXD how-to remains for remote servers and advanced configuration.
 
 ## 2026-12-07
 

@@ -81,6 +81,7 @@ stdout
 subproject
 subprojects
 SVG
+systemd
 teardown
 tex
 texlive
