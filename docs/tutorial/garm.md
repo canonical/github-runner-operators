@@ -175,7 +175,7 @@ If Concierge did not bootstrap a controller, run:
 juju bootstrap k8s tutorial-controller
 ```
 
-The tutorial also uses `curl` and `jq`:
+The tutorial also uses `curl` and `jq`. Install them with:
 
 ```bash
 sudo apt install -y curl jq
@@ -237,6 +237,7 @@ includes the ingress URL:
 
 ```{terminal}
 :output-only:
+:scroll:
 
 App                 Version  Status   Scale  Charm              Channel        Rev  Address         Exposed  Message
 garm                         waiting      1  garm               latest/edge     95  10.152.183.123  no       Waiting for garm-configurator relation
@@ -255,7 +256,7 @@ Deploy the configurator:
 juju deploy garm-configurator --channel latest/edge
 ```
 
-The configurator connects to the LXD API over HTTPS, using a client certificate and key. Enable
+The configurator connects to the LXD API over HTTPS, using a client certificate and key. Let's enable
 the API, trust the certificate, and pass the credentials to the configurator as Juju secrets.
 
 ### Enable the LXD HTTPS API
@@ -420,7 +421,7 @@ The values that select the LXD provider are:
 
 The scale set options also apply:
 
-- `flavor` is the name of an existing LXD profile. `default` uses the built-in profile.
+- `flavor` is the name of an existing LXD profile, where `default` uses the built-in profile.
 - `image` is the alias of the cached runner image built in the previous step.
 - `os-arch` must match the image architecture.
 - `min-idle-runner=1` makes GARM create a runner before any job arrives.
@@ -453,6 +454,7 @@ Run `juju status` to check the result:
 
 ```{terminal}
 :output-only:
+:scroll:
 
 App                 Version  Status  Scale  Charm              Channel      Rev  Address         Exposed  Message
 garm                         active      1  garm               latest/edge   95  10.152.183.123  no
@@ -482,6 +484,7 @@ Once the runner is booted, it is listed as a virtual machine:
 
 ```{terminal}
 :output-only:
+:scroll:
 
 +-------------------------------+---------+---------------------+------+-----------------+-----------+
 |             NAME              |  STATE  |        IPV4         | IPV6 |      TYPE       | SNAPSHOTS |
@@ -651,13 +654,13 @@ See
 for details.
 
 For a full teardown of Juju and Canonical Kubernetes, see
-[Tear down your test environment](https://canonical.com/juju/docs/juju-cli/3.6/howto/manage-your-juju-deployment/tear-down-your-juju-deployment-local-testing-and-development/).
+{ref}`Tear down your test environment <juju:tear-things-down>`.
 
 ## Next steps
 
-- Learn how to [configure the LXD provider](../how-to/configure-lxd-provider.md) for a remote LXD
+- Learn how to {ref}`configure the LXD provider <how_to_configure_LXD_provider>` for a remote LXD
   server, a custom profile, an organization-level scale set, or certificate pinning.
 - [Retrieve GARM admin credentials](../how-to/retrieve-garm-credentials.md) to use the GARM API or
   `garm-cli`.
-- Learn more about the available [relation endpoints](../reference/charms.md) for the charms,
+- Learn more about the available {ref}`relation endpoints <reference_charm_reference>` for the charms,
   including the OpenStack provider, which remains the configurator's default.
