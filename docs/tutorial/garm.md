@@ -342,10 +342,12 @@ closed, check whether a stock image works and you can skip this section.
 
 The following block resolves the latest runner release, launches a temporary virtual machine,
 installs the runner, and publishes the cached image. It stops if the release lookup or installation
-fails, so an incomplete image is not published:
+fails, so an incomplete image is not published. If a later step fails, the exit trap attempts to
+remove the temporary virtual machine so that you can retry the block:
 
 ```bash
-bash <<'BUILD_IMAGE'
+cat >~/garm-tutorial/build-image.sh <<'BUILD_IMAGE'
+#!/bin/bash
 set -euo pipefail
 
 RUNNER_VERSION=$(curl --fail --silent --show-error --retry 5 \
@@ -353,7 +355,10 @@ RUNNER_VERSION=$(curl --fail --silent --show-error --retry 5 \
   | jq -er '.tag_name | ltrimstr("v") | select(length > 0)')
 printf 'Caching GitHub Actions runner %s\n' "$RUNNER_VERSION"
 
-lxc launch ubuntu:24.04 garm-runner-image --vm
+lxc init ubuntu:24.04 garm-runner-image --vm
+# Install cleanup only after this block has created its own virtual machine.
+trap 'lxc delete --force garm-runner-image' EXIT
+lxc start garm-runner-image
 
 cat >~/garm-tutorial/build-runner-image.sh <<'EOF'
 #!/bin/bash
@@ -388,7 +393,9 @@ lxc exec garm-runner-image -- bash /root/build-runner-image.sh "$RUNNER_VERSION"
 lxc stop garm-runner-image
 lxc publish garm-runner-image --alias garm-runner-24.04 --reuse
 lxc delete garm-runner-image
+trap - EXIT
 BUILD_IMAGE
+bash ~/garm-tutorial/build-image.sh </dev/null
 ```
 
 The script resolves the latest runner release once, prints its version, and downloads that
