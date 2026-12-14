@@ -75,7 +75,7 @@ When `provider-type` is `lxd`, the provider options are:
 * `lxd-client-certificate` (a Juju secret)
 * `lxd-client-key` (a Juju secret)
 
-`lxd-project-name` defaults to `default`. `lxd-server-certificate` is optional and is needed only when the LXD server certificate is not signed by a public CA. With the LXD provider, `flavor` is the name of an existing LXD profile in that project (for example `default`), and `image` is an LXD image reference such as `ubuntu:24.04`, a local image alias, or an image fingerprint. See {ref}`how_to_configure_lxd_provider`.
+`lxd-project-name` defaults to `default`. `lxd-server-certificate` is optional and is needed only when the LXD server certificate is not signed by a public CA. With the LXD provider, `flavor` is the name of an existing LXD profile in that project (for example `default`), and `image` is the local alias or fingerprint of an image with the GitHub Actions runner cached at `/home/runner/actions-runner`. See {ref}`how_to_configure_lxd_provider`.
 
 The GitHub App ID, installation ID, and private key are also required for GitHub authentication. Review the remaining
 options and defaults before applying the configuration.
