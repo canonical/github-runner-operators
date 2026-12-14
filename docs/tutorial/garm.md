@@ -580,6 +580,11 @@ virtualization if you are working inside a virtual machine.
 **`lxc` reports a permission error.** Your user is not in the `lxd` group. Log out and back in, or
 run the command with `sudo`.
 
+**The LXD provider reports `fetching instance: attempt count exceeded: ip not found`.** The runner
+virtual machine did not acquire an IP address within the provider's startup wait. Check the virtual
+machine's console and DHCP on its LXD network. In a deeply nested virtual machine environment, try
+fewer virtualization layers or use a separate {ref}`LXD server <how_to_configure_LXD_provider>`.
+
 **GARM cannot connect to LXD.** Check that `core.https_address` is set, that `HOST_IP` is the
 address GARM uses, and that the LXD API is reachable from the workstation:
 
