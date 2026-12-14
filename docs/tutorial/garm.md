@@ -343,7 +343,8 @@ closed, check whether a stock image works and you can skip this section.
 The following block resolves the latest runner release, launches a temporary virtual machine,
 installs the runner, and publishes the cached image. It stops if the release lookup or installation
 fails, so an incomplete image is not published. If a later step fails, the exit trap attempts to
-remove the temporary virtual machine so that you can retry the block:
+remove the temporary virtual machine so that you can retry the block. The wait for the LXD agent is
+limited to 10 minutes:
 
 ```bash
 cat >~/garm-tutorial/build-image.sh <<'BUILD_IMAGE'
@@ -382,7 +383,12 @@ rm runner.tar.gz
 chown -R runner:runner /home/runner/actions-runner
 EOF
 
+readiness_deadline=$((SECONDS + 600))
 until lxc exec garm-runner-image -- true 2>/dev/null; do
+  if (( SECONDS >= readiness_deadline )); then
+    printf '%s\n' "Timed out waiting for the image builder's LXD agent" >&2
+    exit 1
+  fi
   sleep 5
 done
 
