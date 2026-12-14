@@ -247,7 +247,7 @@ includes the gateway address:
 
 App                     Version  Status   Scale  Charm                   Channel      Rev  Address         Exposed  Message
 garm                             waiting      1  garm                    latest/edge  230  10.152.183.123  no       Waiting for garm-configurator relation
-postgresql-k8s          16.14     active       1  postgresql-k8s          16/stable    957  10.152.183.82   no
+postgresql-k8s          16.15     active       1  postgresql-k8s          16/stable    957  10.152.183.82   no
 gateway-api-integrator           active       1  gateway-api-integrator  1/stable     196  10.152.183.50   no       Gateway addresses: 192.168.1.10 (enforce-https is set to false)
 ```
 
@@ -475,7 +475,7 @@ Run `juju status` to check the result:
 App                     Version  Status  Scale  Charm                   Channel      Rev  Address         Exposed  Message
 garm                             active      1  garm                    latest/edge  230  10.152.183.123  no
 garm-configurator                active      1  garm-configurator       latest/edge  219  10.152.183.87   no       Ready
-postgresql-k8s          16.14     active      1  postgresql-k8s          16/stable    957  10.152.183.82   no
+postgresql-k8s          16.15     active      1  postgresql-k8s          16/stable    957  10.152.183.82   no
 gateway-api-integrator           active      1  gateway-api-integrator  1/stable     196  10.152.183.50   no       Gateway addresses: 192.168.1.10 (enforce-https is set to false)
 
 Unit                       Workload  Agent  Address     Ports  Message
