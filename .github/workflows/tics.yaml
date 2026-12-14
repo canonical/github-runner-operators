@@ -15,7 +15,7 @@ jobs:
   tics:
     name: TICS
     if: github.ref == 'refs/heads/main'
-    runs-on: self-hosted-linux-amd64-noble-tiobe
+    runs-on: self-hosted-linux-amd64-noble-medium-tiobe
     services:
       postgres:
         image: postgres:19.0
