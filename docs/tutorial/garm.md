@@ -151,7 +151,7 @@ Canonical Kubernetes refuses to bootstrap while the `microk8s` snap is installed
 cannot be installed while MicroK8s owns the `kubectl` alias. Concierge reports only
 `failed to install K8s: context deadline exceeded`, so check for MicroK8s first if the next step
 fails. On a machine you want to keep MicroK8s on, run the tutorial in a virtual machine as
-described above, or deploy GARM on the existing MicroK8s instead of Canonical Kubernetes.
+described above so that Canonical Kubernetes can provide the `ck-gateway` class used below.
 ```
 
 Install Concierge and apply the configuration:
@@ -217,35 +217,41 @@ juju add-model garm-tutorial
 ## Deploy GARM, PostgreSQL, and the ingress
 
 GARM stores its state in PostgreSQL, and takes its runner configuration from the configurator.
-Runner virtual machines reach GARM through a traefik ingress, so deploy all three:
+Runner virtual machines reach GARM through Gateway API Integrator, so deploy all three:
 
 ```bash
 juju deploy garm --channel latest/edge
 juju deploy postgresql-k8s --channel 16/stable --trust
-juju deploy traefik-k8s --channel latest/stable --trust
+juju deploy gateway-api-integrator --channel 1/stable --trust
+juju config gateway-api-integrator gateway-class=ck-gateway enforce-https=false
 juju integrate garm postgresql-k8s
-juju integrate garm:ingress traefik-k8s
+juju integrate garm:ingress gateway-api-integrator:gateway
 ```
 
 GARM reports `missing integrations: postgresql` until PostgreSQL finishes bootstrapping and hands
 over its credentials, which takes a few minutes. It then waits for the scale set configuration that
 the next steps supply.
 
-Watch the deployment settle with `juju status --watch 5s`. Wait until traefik reports that it is
-serving, because GARM reads its callback and metadata URLs from the ingress. The status message
-includes the ingress URL:
+The `ck-gateway` class is provided by Canonical Kubernetes. This tutorial uses plain HTTP on the
+isolated test environment, so `enforce-https=false` avoids certificate and DNS setup. For a deployment
+that needs HTTPS, see
+[HTTPS configuration for Gateway API Integrator](https://canonical.com/juju/docs/gateway-api-integrator-charm/latest/how-to/enforce-https/).
+
+Watch the deployment settle with `juju status --watch 5s`. Wait until Gateway API Integrator is
+active, because GARM reads its callback and metadata URLs from the ingress. The status message
+includes the gateway address:
 
 ```{terminal}
 :output-only:
 :scroll:
 
-App                 Version  Status   Scale  Charm              Channel        Rev  Address         Exposed  Message
-garm                         waiting      1  garm               latest/edge     95  10.152.183.123  no       Waiting for garm-configurator relation
-postgresql-k8s      16.14    active       1  postgresql-k8s     16/stable      927  10.152.183.82   no
-traefik-k8s                  active       1  traefik-k8s        latest/stable  253  10.152.183.50   no       Serving at http://192.168.1.10
+App                     Version  Status   Scale  Charm                   Channel      Rev  Address         Exposed  Message
+garm                             waiting      1  garm                    latest/edge  230  10.152.183.123  no       Waiting for garm-configurator relation
+postgresql-k8s          16.14     active       1  postgresql-k8s          16/stable    957  10.152.183.82   no
+gateway-api-integrator           active       1  gateway-api-integrator  1/stable     196  10.152.183.50   no       Gateway addresses: 192.168.1.10 (enforce-https is set to false)
 ```
 
-The address in the traefik status message is the `HOST_IP` value from the Concierge configuration.
+The gateway address is the `HOST_IP` value from the Concierge configuration.
 If it is not, stop here and check the load-balancer configuration before continuing.
 
 ## Configure the LXD provider
@@ -334,14 +340,26 @@ that reason: it is tracked in
 closed, check whether a stock image works and you can skip this section.
 ```
 
-Launch a temporary virtual machine and install the GitHub Actions runner in it:
+The following block resolves the latest runner release, launches a temporary virtual machine,
+installs the runner, and publishes the cached image. It stops if the release lookup or installation
+fails, so an incomplete image is not published:
 
 ```bash
+bash <<'BUILD_IMAGE'
+set -euo pipefail
+
+RUNNER_VERSION=$(curl --fail --silent --show-error --retry 5 \
+  https://api.github.com/repos/actions/runner/releases/latest \
+  | jq -er '.tag_name | ltrimstr("v") | select(length > 0)')
+printf 'Caching GitHub Actions runner %s\n' "$RUNNER_VERSION"
+
 lxc launch ubuntu:24.04 garm-runner-image --vm
 
 cat >~/garm-tutorial/build-runner-image.sh <<'EOF'
 #!/bin/bash
 set -euo pipefail
+
+RUNNER_VERSION="$1"
 
 id runner >/dev/null 2>&1 || useradd --create-home --shell /bin/bash runner
 
@@ -350,7 +368,7 @@ cd /home/runner/actions-runner
 
 curl --retry 5 --retry-delay 5 --retry-connrefused --fail -L \
   -o runner.tar.gz \
-  https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz
+  "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"
 tar xf runner.tar.gz
 rm runner.tar.gz
 
@@ -365,21 +383,19 @@ done
 
 lxc file push ~/garm-tutorial/build-runner-image.sh \
   garm-runner-image/root/build-runner-image.sh
-lxc exec garm-runner-image -- bash /root/build-runner-image.sh
-```
+lxc exec garm-runner-image -- bash /root/build-runner-image.sh "$RUNNER_VERSION"
 
-The version `2.338.2` is a pinned runner release. GitHub supports the latest runner release (n) and
-the previous release (n-1), and supports n-1 for 30 days after n is released. Use a supported
-release, and rebuild the image when the runner version falls out of support. See the
-[runner releases](https://github.com/actions/runner/releases).
-
-Stop the temporary virtual machine, publish it as an image, and remove the temporary machine:
-
-```bash
 lxc stop garm-runner-image
 lxc publish garm-runner-image --alias garm-runner-24.04
 lxc delete garm-runner-image
+BUILD_IMAGE
 ```
+
+The script resolves the latest runner release once, prints its version, and downloads that
+version's AMD64 archive. Rebuild the cached image when its runner version is deprecated by GitHub;
+the alias continues to refer to the version you cached, even after a new release is published.
+See GitHub's
+[runner software update policy](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/communicating-with-self-hosted-runners#runner-software-updates-on-self-hosted-runners).
 
 ### Configure the scale set
 
@@ -456,25 +472,25 @@ Run `juju status` to check the result:
 :output-only:
 :scroll:
 
-App                 Version  Status  Scale  Charm              Channel      Rev  Address         Exposed  Message
-garm                         active      1  garm               latest/edge   95  10.152.183.123  no
-garm-configurator            active      1  garm-configurator  latest/edge   87  10.152.183.87   no       Ready
-postgresql-k8s      16.14    active      1  postgresql-k8s     16/stable    927  10.152.183.82   no
-traefik-k8s                  active      1  traefik-k8s        latest/stable  253  10.152.183.50   no       Serving at http://192.168.1.10
+App                     Version  Status  Scale  Charm                   Channel      Rev  Address         Exposed  Message
+garm                             active      1  garm                    latest/edge  230  10.152.183.123  no
+garm-configurator                active      1  garm-configurator       latest/edge  219  10.152.183.87   no       Ready
+postgresql-k8s          16.14     active      1  postgresql-k8s          16/stable    957  10.152.183.82   no
+gateway-api-integrator           active      1  gateway-api-integrator  1/stable     196  10.152.183.50   no       Gateway addresses: 192.168.1.10 (enforce-https is set to false)
 
-Unit                   Workload  Agent  Address     Ports  Message
-garm-configurator/0*   active    idle   10.1.0.133         Ready
-garm/0*                active    idle   10.1.0.66
-postgresql-k8s/0*      active    idle   10.1.0.54          Primary
-traefik-k8s/0*         active    idle   10.1.0.50
+Unit                       Workload  Agent  Address     Ports  Message
+garm-configurator/0*       active    idle   10.1.0.133         Ready
+garm/0*                    active    idle   10.1.0.66
+postgresql-k8s/0*          active    idle   10.1.0.54          Primary
+gateway-api-integrator/0*  active    idle   10.1.0.50          Gateway addresses: 192.168.1.10 (enforce-https is set to false)
 ```
 
 An active GARM unit means the whole reconciliation succeeded, including the calls to GitHub. If
 GARM reports `GARM sync failed` instead, its GitHub credentials were rejected — see
 [Troubleshooting](#tutorial_troubleshooting) for possible reasons.
 
-LXD downloads the `ubuntu:24.04` image the first time GARM creates a runner, so the virtual machine
-can take several minutes to appear. List the LXD instances:
+GARM starts a virtual machine from the cached image, which can take several minutes to boot.
+List the LXD instances:
 
 ```bash
 lxc list
@@ -493,7 +509,8 @@ Once the runner is booted, it is listed as a virtual machine:
 +-------------------------------+---------+---------------------+------+-----------------+-----------+
 ```
 
-GARM then installs the GitHub Actions runner in the virtual machine and registers it with GitHub.
+GARM then configures the cached GitHub Actions runner in the virtual machine and registers it with
+GitHub.
 
 Open your repository on GitHub and go to **Settings > Actions > Runners**. A runner scale set
 named `tutorial-scaleset-fe30030e` is listed there, with an idle runner. GARM created it through
@@ -577,8 +594,13 @@ host address.
 not contain the LXD server certificate. Regenerate `server.crt` and update the secret.
 
 **The runner never registers with GitHub.** The runner must reach GARM's callback and metadata
-URLs. Check that the traefik status message is `Serving at http://<HOST_IP>`, that no firewall
-blocks the runner network, and inspect `juju debug-log --include garm/0`.
+URLs. Check that Gateway API Integrator is active and its gateway address matches `HOST_IP`, that
+no firewall blocks the runner network, and inspect `juju debug-log --include garm/0`. To see the
+URL advertised to GARM, run:
+
+```bash
+juju run gateway-api-integrator/0 get-proxied-endpoints
+```
 
 **GARM reports `GARM sync failed`.** GARM could not complete a call to GitHub. The usual causes are
 a wrong app ID or installation ID, a private key that does not belong to the app, or a GitHub App

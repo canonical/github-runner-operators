@@ -29,8 +29,7 @@ in the ``latest/edge`` and ``6/edge`` channels. Ubuntu images such as
 
 ## What you'll need
 
-- A ``garm`` application deployed with PostgreSQL and a newly deployed,
-  unconfigured ``garm-configurator`` application. The
+- A ``garm`` application deployed with PostgreSQL. The
   {ref}`deployment tutorial <tutorial_garm>` deploys a local LXD-backed scale
   set. For a remote LXD server, deploy a separate configurator for the new scale
   set rather than reusing the one it configured.
@@ -45,8 +44,24 @@ in the ``latest/edge`` and ``6/edge`` channels. Ubuntu images such as
   installed on the organization or repository that will own the scale set.
 - Permission to change Juju configuration and create Juju secrets.
 
-In every Juju command below, replace ``garm-configurator`` with the name of the new configurator
-application. This keeps the tutorial's existing local scale set unchanged.
+## Set up a separate configurator
+
+Deploy a configurator for the remote LXD scale set in the same model as GARM:
+
+```bash
+juju deploy garm-configurator garm-lxd-configurator --channel latest/edge
+```
+
+The commands below use ``garm-lxd-configurator``. This keeps the tutorial's existing local scale
+set unchanged.
+
+Create a deployment directory for the certificates and keys, and work from it for the rest of this
+guide. Keep it under your home directory so the strictly confined Juju snap can read the files:
+
+```bash
+mkdir -p ~/garm-lxd-deployment
+cd ~/garm-lxd-deployment
+```
 
 ## Enable the LXD HTTPS API
 
@@ -114,8 +129,7 @@ and leave the ``lxd-server-certificate`` option unset.
 The client certificate, client key, LXD server certificate, and GitHub App
 private key are passed as Juju secrets. Create them and grant them to the
 configurator. Capture the secret URIs printed by ``juju add-secret``. Replace
-``github-app.pem`` with the path to your GitHub App private key. Keep the certificate and key files
-under your home directory: the strictly confined Juju snap cannot read files in ``/tmp``.
+``github-app.pem`` with the path to your GitHub App private key under your home directory.
 The ``value#file`` syntax reads each file without exposing its contents in process arguments:
 
 ```bash
@@ -125,7 +139,7 @@ SRV=$(juju add-secret garm-lxd-server-cert value#file=server.crt | tail -1)
 GHKEY=$(juju add-secret garm-github-app-key value#file=github-app.pem | tail -1)
 
 for secret in "$CERT" "$KEY" "$SRV" "$GHKEY"; do
-  juju grant-secret "$secret" garm-configurator
+  juju grant-secret "$secret" garm-lxd-configurator
 done
 ```
 
@@ -134,10 +148,11 @@ Skip ``SRV`` when the LXD server certificate is publicly trusted.
 ## Configure the configurator
 
 ```{note}
-GARM's runner install script treats an existing ``/home/runner/actions-runner``
-directory as a cached runner and skips the download. Stock images do not include
-the GitHub Actions runner, so use an image with the runner cached at that path.
-The {ref}`deployment tutorial <tutorial_garm>` shows how to build one.
+Stock images currently fail to install the GitHub Actions runner because of
+[issue #505](https://github.com/canonical/github-runner-operators/issues/505).
+Until it is fixed, use an image with the runner cached at ``/home/runner/actions-runner``.
+The {ref}`deployment tutorial <tutorial_garm>` shows how to build one. When the issue is resolved,
+check whether a stock image works before following the cached-image workaround.
 ```
 
 Set the LXD provider options and the scale set fields. The following example
@@ -145,7 +160,7 @@ creates an organization-level scale set. Use ``repo`` instead of ``org`` for a
 repository-level scale set:
 
 ```bash
-juju config garm-configurator \
+juju config garm-lxd-configurator \
   provider-type=lxd \
   lxd-api-url=https://lxd.example.com:8443 \
   lxd-project-name=default \
@@ -195,7 +210,7 @@ The scale set options also apply:
 ## Integrate the configurator with GARM
 
 ```bash
-juju integrate garm garm-configurator
+juju integrate garm garm-lxd-configurator
 ```
 
 GARM reads the relation data, creates the LXD provider, and creates the scale
@@ -209,7 +224,7 @@ Check the application status:
 juju status
 ```
 
-Wait until both ``garm`` and ``garm-configurator`` are active. Then check the
+Wait until both ``garm`` and ``garm-lxd-configurator`` are active. Then check the
 LXD project for the runner instances:
 
 ```bash
@@ -230,7 +245,7 @@ such as ``user.runner-controller-id`` and ``user.runner-pool-id``.
   certificate with ``lxd-server-certificate``, or use a server certificate
   signed by a public CA.
 - The provider is not created or the scale set is missing: check that the
-  client certificate and key secrets were granted to ``garm-configurator`` and
+  client certificate and key secrets were granted to ``garm-lxd-configurator`` and
   that ``provider-type=lxd`` is set.
 - Runners start but do not register with GitHub: the runner must reach GARM's
   callback and metadata URLs. Use an ingress address reachable from the LXD
