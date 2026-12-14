@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-10
+
+- `garm`: retire a replaced scale set generation at capacity zero instead of disabling it. An `enabled=false` scale set closes GARM's listener, but GitHub still routes a fraction of jobs to it, where they wait until timeout; keeping the scale set enabled at zero capacity routes none. The predecessor is disabled and deleted only once it reports no runners, so a running job is never cut short. See [GARM discussion #999](https://github.com/cloudbase/garm/discussions/999).
+
 ## 2026-12-08
 
 - `garm`: the GARM Grafana dashboard now only shows metrics from `garm` charm deployments, whatever their application name, so its panels no longer include matching metrics from other charms.
