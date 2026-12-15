@@ -16,14 +16,10 @@ actions/
 charms/
   garm/                     # Juju charm: GARM
   garm-configurator/        # Juju charm: GARM Configurator
-  planner-operator/         # Juju charm: GitHub runner planner
-    cos_custom/
-      grafana_dashboards/   # Grafana dashboards for the planner charm
   tests/                    # Shared charm tests (unit, integration, e2e)
   webhook-gateway-operator/ # Juju charm: GitHub webhook gateway
 
 cmd/
-  planner/                  # Application entry point: planner
   waiting-p80-report/       # Application entry point: p80 job waiting time report
   webhook-gateway/          # Application entry point: webhook gateway
 

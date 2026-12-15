@@ -12,7 +12,6 @@
 *.test
 
 # Built binaries
-/planner
 /webhook-gateway
 *.rock
 *.charm

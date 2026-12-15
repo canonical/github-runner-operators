@@ -13,7 +13,7 @@ positives); prose, bare filenames, and public/library symbol names are left to
 human review. Checked kinds, all written inside `backticks`:
 
 * paths      — explicit relative paths (contain "/", end in a known extension or
-               a trailing "/"), e.g. `src/charm.py`, `cmd/planner/`. Bare
+               a trailing "/"), e.g. `src/charm.py`, `cmd/waiting-p80-report/`. Bare
                filenames, globs, and absolute paths are skipped as too ambiguous.
 * methods    — leading-underscore identifiers (our private charm methods), e.g.
                `_reconcile`, `_create_app`; verified to exist as a `def`.
