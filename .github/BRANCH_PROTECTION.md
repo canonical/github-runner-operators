@@ -22,7 +22,6 @@ Configure branch protection to require **only** the following status check conte
 ### Required Status Checks
 
 - `Required Integration Test Status Checks` - from `charms_integration.yaml`
-- `Test Go CLI` - from `go_tests.yaml`
 - `terraform-status-check` - from `test_terraform_garm_configurator_module.yaml`
 - `terraform-lint-status-check` - from `lint_terraform_garm_configurator.yaml`
 - `rtd-docs-checks / Automatic doc checks / ...` - from `docs_rtd.yaml`
