@@ -11,6 +11,7 @@ Each revision is versioned by the date of the revision.
 ## 2026-12-15
 
 - `planner`: remove the retired `github-runner-planner` charm, planner workload, rock build, Terraform module, and its dedicated CI, tests and documentation.
+- `webhook-gateway`: remove the retired `github-runner-webhook-gateway` charm, workload, rock build, Terraform module and dedicated CI, tests and documentation, together with the unused shared Go code, `waiting-p80-report` CLI, and legacy integration-test GitHub secrets.
 
 ## 2026-12-14
 

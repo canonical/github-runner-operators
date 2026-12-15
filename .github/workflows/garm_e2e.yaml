@@ -122,8 +122,7 @@ jobs:
 
       # These are all secrets, so the runner masks them in the log without an
       # explicit ::add-mask::. The E2E_GITHUB_APP_* trio is a GitHub App of its
-      # own, separate from the TEST_GITHUB_APP_* one the integration suite uses:
-      # this one has to manage runner scale sets, which that one must not.
+      # own: it has to manage runner scale sets.
       - name: Load tenant and GitHub App configuration
         env:
           OS_AUTH_URL: ${{ secrets.OS_AUTH_URL }}
