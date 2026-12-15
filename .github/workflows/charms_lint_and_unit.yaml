@@ -39,7 +39,6 @@ jobs:
       fail-fast: false
       matrix:
         charm:
-          - charms/planner-operator
           - charms/webhook-gateway-operator
           - charms/garm
           - charms/garm-configurator

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-15
+
+- `planner`: remove the retired `github-runner-planner` charm, planner workload, rock build, Terraform module, and its dedicated CI, tests and documentation.
+
 ## 2026-12-14
 
 - `garm`: build all Go components with Go 1.27, matching the LXD provider's minimum version. This fixes rock builds selecting Go 1.26 from conflicting build-snap channels in the shared build environment.

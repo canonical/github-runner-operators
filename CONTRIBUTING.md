@@ -100,9 +100,8 @@ git clone https://github.com/canonical/github-runner-operators.git
 The code structure is as follows
 
 - `internal/`: Internal Go libraries for the applications
-- `cmd/`: Entry points for Go applications (planner, waiting-p80-report, webhook-gateway)
-- `charms/`: Entry point for charms (garm, garm-configurator, planner-operator,
-  webhook-gateway-operator)
+- `cmd/`: Entry points for Go applications (waiting-p80-report, webhook-gateway)
+- `charms/`: Entry point for charms (garm, garm-configurator, webhook-gateway-operator)
 
 ### Style
 
@@ -145,14 +144,6 @@ You can use `docker` to run a RabbitMQ server locally:
 ```shell
 docker run -d  --rm --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:4-management
 ```
-
-Run `planner` integration tests using:
-
-```shell
-APP_PORT=8080 POSTGRESQL_DB_CONNECT_STRING="postgres://postgres:password@localhost:5432/postgres?sslmode=disable" RABBITMQ_CONNECT_STRING="amqp://guest:guest@localhost:5672/" go test -v -cover -tags=integration -race ./cmd/planner/...
-```
-
-It assumes you can reach postgres and rabbitmq servers as described above.
 
 ### Test design
 
@@ -203,7 +194,7 @@ issue that lists the function for refactoring in an upcoming PR.
 
 ### Charm development
 
-The `garm`, `planner-operator` and `webhook-gateway-operator` charms use the
+The `garm` and `webhook-gateway-operator` charms use the
 [12 factor app pattern](https://canonical.com/juju/docs/12-factor/latest/);
 `garm-configurator` is a plain `ops` charm.
 In order to build the `charm-name` rock, use the

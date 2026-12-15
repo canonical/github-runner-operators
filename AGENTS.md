@@ -8,9 +8,9 @@ guidance in `.github/instructions/` and the human-facing `CONTRIBUTING.md`.
 
 | Path | Contents |
 | --- | --- |
-| `charms/` | Four Juju charms (see below) plus shared integration tests in `charms/tests/integration/`, the GARM end-to-end test in `charms/tests/e2e/`, and model-free tests of that shared test-support code in `charms/tests/unit/`. |
-| `cmd/` | Go application entry points: `planner`, `waiting-p80-report`, `webhook-gateway`. |
-| `internal/` | Shared Go packages (`database`, `github`, `planner`, `queue`, `server`, `telemetry`, `webhook`, …) — the application logic the paas charms package and deploy. |
+| `charms/` | Three Juju charms (see below) plus shared integration tests in `charms/tests/integration/`, the GARM end-to-end test in `charms/tests/e2e/`, and model-free tests of that shared test-support code in `charms/tests/unit/`. |
+| `cmd/` | Go application entry points: `waiting-p80-report`, `webhook-gateway`. |
+| `internal/` | Shared Go packages (`database`, `github`, `queue`, `server`, `telemetry`, `webhook`, …) — the application logic the webhook-gateway charm packages and deploy. |
 | `*-rockcraft.yaml`, `build-*-rock.sh` (repo root) | Rock/image build definitions and their build scripts. |
 | `docs/` | Diátaxis-structured docs (Read the Docs). ADRs in `docs/adr/`. |
 | `actions/`, `runner_grafana_dashboards/` | A GitHub Action and runner-host dashboards. |
@@ -24,14 +24,13 @@ The Go layout follows the [community Go project layout](https://github.com/golan
 | Charm | Base | Role |
 | --- | --- | --- |
 | `garm` | `paas_charm.go.Charm` | GARM (GitHub Actions Runner Manager) — 12-factor, PostgreSQL, OpenStack provider. |
-| `planner-operator` | `paas_charm.go.Charm` | Runner planner API — 12-factor Go app. |
 | `webhook-gateway-operator` | `paas_charm.go.Charm` | GitHub webhook receiver/forwarder — 12-factor Go app. |
 | `garm-configurator` | `ops.CharmBase` | Config broker for GARM scalesets. The **only** direct-`ops` charm. |
 
 ## Build & test
 
 - **Per-charm Python checks** — from the charm directory, `tox -c tox.toml` (envs `fmt`, `lint`, `complexity`, `static`, `unit`, `coverage-report`; ruff, codespell, pyright, pytest+coverage). CI runs these per charm via `tox -c tox.toml`. Unit-test dependencies live in each charm's `test-requirements.txt`, which the TICS workflow also installs, so add new test imports there, not inline in `tox.toml`.
-- **Integration tests** (root `tox.ini`) — `tox -e <charm>-integration` (`garm`, `webhook-gateway`, `planner`, `garm-configurator`) or `tox -e charms-integration` for all. Requires a live Juju model (jubilant + pytest-operator).
+- **Integration tests** (root `tox.ini`) — `tox -e <charm>-integration` (`garm`, `webhook-gateway`, `garm-configurator`) or `tox -e charms-integration` for all. Requires a live Juju model (jubilant + pytest-operator).
 - **GARM end-to-end test** (root `tox.ini`) — `tox -e garm-e2e`. Runs against a real OpenStack tenant from `garm_e2e.yaml`, is manually dispatched, one run at a time repository-wide, and is **not** a merge gate. See `CONTRIBUTING.md` §"GARM E2E".
 - **Shared test-support unit tests** (root `tox.ini`) — `tox -e charms-tests-unit`. Model-free tests for the helpers under `charms/tests/` (dispatch/credential helpers, the diagnostic redactor). A merge gate, unlike the suites that consume those helpers.
 - **`actions/` Python** — `tox -e actions-lint`, `tox -e actions-static`, `tox -e actions-unit`.
@@ -50,10 +49,10 @@ charm layer wraps a Go workload (`CONTRIBUTING.md` §"12 factor"; each `charmcra
 
 Read full current state, act idempotently, and set unit status once.
 
-For **`paas_charm` charms** (`garm`, `planner-operator`, `webhook-gateway-operator`) — the base class already runs the holistic flow (`PaasCharm.restart()`):
+For **`paas_charm` charms** (`garm`, `webhook-gateway-operator`) — the base class already runs the holistic flow (`PaasCharm.restart()`):
 
 - **DON'T** implement a separate reconcile — `restart()` already is the reconcile. A thin `_reconcile` dispatcher that just calls `self.restart()` is fine for routing multiple hook observers through one entry point; a `_reconcile` that implements its own reconcile logic is not.
-- **DO** inject behaviour by overriding a framework hook and calling `super()` — e.g. `restart()` (`garm`: write config + first-run; `planner-operator`: sync relation endpoints) or `_create_app()` (`planner-operator`/`webhook-gateway-operator`: inject OTel env).
+- **DO** inject behaviour by overriding a framework hook and calling `super()` — e.g. `restart()` (`garm`: write config + first-run) or `_create_app()` (`webhook-gateway-operator`: inject OTel env).
 - **DO** gate on readiness with an early return (`if not self.is_ready(): return`); **DON'T** call `event.defer()`.
 
 For **`garm-configurator`** (plain `ops`):
@@ -66,7 +65,6 @@ For **`garm-configurator`** (plain `ops`):
   - **DO** pass `get_content(refresh=True)` only when **consuming a secret you don't own** (an operator-supplied config secret, or one granted over a relation), especially in `secret-changed` handlers — e.g. the `*.from_charm` resolvers in `charms/garm-configurator/src/charm_state.py`.
   - **DON'T** pass `refresh=True` for a secret you **own** (created via `add_secret`): plain `get_content()` already returns the latest revision and `set_content()` invalidates the cache — e.g. `garm`'s `_get_secrets` / `_get_admin_credentials`. Use `peek_content()` to read the latest without changing tracking.
   - **DO** create labelled secrets on the leader so other units can fetch them by `label`.
-- **DO** put the secret id/URI in relation data; **DON'T** put the content: `add_secret(..., label=...)` → `secret.grant(relation)` → `relation.data[self.app]["token"] = str(secret.id)` (`planner-operator`'s `_create_relation_credentials`).
 - **DO** serialise structured values (e.g. `json.dumps`) — relation databags are string-only.
 
 ### Testing
@@ -87,8 +85,8 @@ For **`garm-configurator`** (plain `ops`):
   by label"), not just the mechanical result. For a `parametrize`d test, write one docstring
   covering the cases — **DON'T** write one per case.
 - **DO** fix a missing AAA docstring on any test you move or edit. It's followed unevenly
-  (`planner-operator` and `garm` yes; `garm-configurator` and `webhook-gateway-operator` not
-  yet), so imitating the nearest neighbour is not a reliable guide.
+  (`garm` yes; `garm-configurator` and `webhook-gateway-operator` not yet), so imitating
+  the nearest neighbour is not a reliable guide.
 - Integration tests live in the shared `charms/tests/integration/`; the GARM end-to-end test lives in `charms/tests/e2e/`, kept separate so it stays out of the PR test matrix.
 - **DO** put a model-free test of shared test-support code in `charms/tests/unit/`, not
   beside the suite it supports: `charms-integration` collects the whole
@@ -128,8 +126,8 @@ code, and **avoid `level=alive` health checks** in `rockcraft.yaml`.
 
 - Idiomatic Go; standard library first, third-party only when it's the established choice.
 - Table-driven tests; keep functions under the complexity gate; meet the coverage gate.
-- `internal/` is the workload that `planner-operator` and `webhook-gateway-operator` deploy —
-  changes here ripple into those charms.
+- `internal/` is the workload that `webhook-gateway-operator` deploys — changes here
+  ripple into that charm.
 
 ## Existing guidance (read, don't duplicate)
 
