@@ -262,10 +262,9 @@ If migrating from `E2E_RUNNER_IMAGE_NAME`, store the existing image UUID in
 The OpenStack username and password are **not** repository secrets. They are read at run
 time from the Vault KV v2 secret above, which must hold `username` and `password`.
 
-The `E2E_GITHUB_APP_*` trio is a GitHub App of its own, distinct from the
-`TEST_GITHUB_APP_*` one the integration suite uses. The end-to-end test registers and
-tears down a runner scale set on this repository, so its App needs `Administration:
-read & write` here, which the integration App has no reason to hold.
+The `E2E_GITHUB_APP_*` trio is a dedicated GitHub App for the end-to-end test. The
+end-to-end test registers and tears down a runner scale set on this repository, so its
+App needs `Administration: read & write` here.
 
 Paste the private key into `E2E_GITHUB_APP_PRIVATE_KEY` exactly as GitHub issues it —
 the PEM, newlines and all. The workflow reduces it to a single line before it enters the

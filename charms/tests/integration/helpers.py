@@ -11,10 +11,6 @@ import pytest
 from github import Github, GithubException
 from github.Auth import AppAuth, AppInstallationAuth
 
-GITHUB_APP_ID_ENV_VAR = "TEST_GITHUB_APP_ID"
-GITHUB_APP_INSTALLATION_ID_ENV_VAR = "TEST_GITHUB_APP_INSTALLATION_ID"
-GITHUB_APP_PRIVATE_KEY_ENV_VAR = "TEST_GITHUB_APP_PRIVATE_KEY"
-
 E2E_GITHUB_APP_ID_ENV_VAR = "E2E_GITHUB_APP_ID"
 E2E_GITHUB_APP_INSTALLATION_ID_ENV_VAR = "E2E_GITHUB_APP_INSTALLATION_ID"
 E2E_GITHUB_APP_PRIVATE_KEY_ENV_VAR = "E2E_GITHUB_APP_PRIVATE_KEY"
@@ -30,22 +26,13 @@ _RUN_PAGE = 30
 
 @dataclass(frozen=True)
 class GithubAppEnv:
-    """Names of the environment variables holding one GitHub App's credentials.
-
-    The integration suite and the GARM E2E authenticate as different Apps, installed on
-    different repositories with different permissions, so each needs its own set.
-    """
+    """Names of the environment variables holding the GARM E2E GitHub App's credentials."""
 
     app_id: str
     installation_id: str
     private_key: str
 
 
-INTEGRATION_APP_ENV = GithubAppEnv(
-    app_id=GITHUB_APP_ID_ENV_VAR,
-    installation_id=GITHUB_APP_INSTALLATION_ID_ENV_VAR,
-    private_key=GITHUB_APP_PRIVATE_KEY_ENV_VAR,
-)
 E2E_APP_ENV = GithubAppEnv(
     app_id=E2E_GITHUB_APP_ID_ENV_VAR,
     installation_id=E2E_GITHUB_APP_INSTALLATION_ID_ENV_VAR,
@@ -88,7 +75,7 @@ def required_int_env(name: str) -> int:
         pytest.fail(f"{name} must be an integer")
 
 
-def github_app_private_key(env: GithubAppEnv = INTEGRATION_APP_ENV) -> str:
+def github_app_private_key(env: GithubAppEnv) -> str:
     """Return the GitHub App private key as a PEM string.
 
     Accepts either the PEM as GitHub issues it or its base64 encoding, so the same
@@ -111,7 +98,7 @@ def github_app_private_key(env: GithubAppEnv = INTEGRATION_APP_ENV) -> str:
         )
 
 
-def create_github_app_client(env: GithubAppEnv = INTEGRATION_APP_ENV) -> Github:
+def create_github_app_client(env: GithubAppEnv) -> Github:
     """Create a GitHub client authenticated as the given App's installation."""
     private_key = github_app_private_key(env)
     app_auth = AppAuth(

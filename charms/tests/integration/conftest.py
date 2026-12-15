@@ -24,7 +24,6 @@ from urllib3.util.retry import Retry
 
 from tests.integration.helpers import (
     E2E_APP_ENV,
-    GITHUB_APP_PRIVATE_KEY_ENV_VAR,
     TEST_RSA_PRIVATE_KEY,
 )
 
@@ -296,13 +295,8 @@ def _credential_sentinels() -> list[str]:
         os.environ.get("OS_PASSWORD", ""),
         os.environ.get("OS_USERNAME", ""),
     ]
-    for key_env in (
-        GITHUB_APP_PRIVATE_KEY_ENV_VAR,
-        E2E_APP_ENV.private_key,
-    ):
-        encoded_key = os.environ.get(key_env, "")
-        if not encoded_key:
-            continue
+    encoded_key = os.environ.get(E2E_APP_ENV.private_key, "")
+    if encoded_key:
         values.append(encoded_key)
         try:
             # validate=True for the reason github_app_private_key states: the
