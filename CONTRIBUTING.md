@@ -99,57 +99,39 @@ git clone https://github.com/canonical/github-runner-operators.git
 
 The code structure is as follows
 
-- `cmd/`: Entry point for the `waiting-p80-report` Go CLI
 - `charms/`: Entry point for charms (garm, garm-configurator)
+- `actions/`: GitHub Actions maintained in this repository
 
 ### Style
 
-The applications written in this repository are written in Go.
-We like to follow idomatic Go practices and community standards when writing Go code.
-We have added an instruction file `go.instructions.md` in `.github/instructions.md` that is used by GitHub Copilot to help you write code that follows these practices.
-We have added a [Style Guide](./STYLE.md) that you can refer to for more details.
+Follow the existing style and run the per-charm `tox -c tox.toml` lint and static checks before submitting changes.
 
 ### Test
 
-This project uses standard Go testing tools for unit tests and integration tests.
-You can have a look at the GitHub actions workflows in `.github/workflows/` to see how the tests are run in CI.
+This project uses `tox` and `pytest` for charm unit, integration and shared test-support tests.
+You can look at the GitHub Actions workflows in `.github/workflows/` to see how tests run in CI.
 
-Run unit tests using:
-
-```shell
-go test -race -v ./...
-```
-
-Run `waiting-p80-report` integration tests using:
+Run the shared test-support unit tests from the repository root using:
 
 ```shell
-POSTGRESQL_DB_CONNECT_STRING="postgres://postgres:password@localhost:5432/postgres?sslmode=disable" go test -v -cover -tags=integration -race ./cmd/waiting-p80-report/...
+tox -e charms-tests-unit
 ```
 
-It assumes you have access to a Postgres server reachable at $POSTGRESQL_DB_CONNECT_STRING.
-You can use `docker` to run a Postgres server locally:
-
-```shell
-docker run -d --rm --name postgres -e POSTGRES_PASSWORD=password -p 5432:5432 postgres:16.11
-```
+Per-charm checks are run from each charm directory with `tox -c tox.toml`.
 
 ### Test design
 
-Go unit tests should test the logic in isolation using mocks/fakes for external dependencies. They should be fast to execute.
+Unit tests should test logic in isolation using mocks/fakes for external dependencies and should be fast to execute.
 
-Integration tests should test the integration of various components together.
-There should be at least an integration test located in the main package of the application they are testing.
-
-We also have charm integration tests located in the `charms/tests/integration` directory. These tests should test the charm 
-deployment and its integration with other charms. These tests are usually slower than application integration tests, and
-should not cover application logic tests; those should be covered in the application integration test.
-Aim to focus the charm integration tests only on operational aspects. E.g.
+Charm integration tests live in the `charms/tests/integration` directory. They test the charm
+deployment and its integration with other charms. These tests are slower than unit tests and
+should focus on operational aspects rather than application logic. For example:
 
 - Testing if the charm deploys correctly
 - Testing if the charm config options work as expected
-- Testing if the charm integrates correctly with other charms 
+- Testing if the charm integrates correctly with other charms
 
-Aim to keep all tests (unit, integration, charm integration) 
+Aim to keep all tests (unit, integration, charm integration)
 
 - Fast to execute
 - Reliable
@@ -158,21 +140,13 @@ Aim to keep all tests (unit, integration, charm integration)
 
 in order to be able to have fast iterations during development.
 
-### Cyclomatic complexity
-
-We recommend keeping cyclomatic complexity of functions/methods below 10.
-Higher complexity leads to code that is harder to read, understand, test and maintain.
-There are exceptions where higher complexity is justified (e.g., validation, initialization),
-but those should require explicit justification using `nolint` directives.
-
 ### Cognitive complexity
 
-The `garm` and `garm-configurator` charms additionally enforce a cognitive complexity limit of 15
+The `garm` and `garm-configurator` charms enforce a cognitive complexity limit of 15
 per function (SonarSource's default) over `src` and `tests`, via `flake8-cognitive-complexity`
-(`CCR001`) in each charm's `complexity` tox environment. Cognitive complexity penalises nesting
-and interruptions to linear flow, so it catches readability problems that the flat branch count of
-cyclomatic complexity misses. Exceptions require a `# noqa: CCR001` comment referencing a tracking
-issue that lists the function for refactoring in an upcoming PR.
+(`CCR001`) in each charm's `complexity` tox environment. Exceptions require a
+`# noqa: CCR001` comment referencing a tracking issue that lists the function for refactoring
+in an upcoming PR.
 
 ### Charm development
 
@@ -184,15 +158,10 @@ In order to build the GARM rock, use the `build-garm-rock.sh` script.
 The respective charm code is in the `charms/<charm>` directory.
 
 Integration tests for the charm are in the `charms/tests/integration` directory.
-
-Have a look at [this tutorial](https://documentation.ubuntu.com/charmcraft/latest/tutorial/kubernetes-charm-go/)
-for a step-by-step guide to develop a Kubernetes charm using Go.
-
-To run the charm integration test, the charm file and rock has to be provided as input.
-You would need an LXD and a Kubernetes cloud to run the tests; `concierge.yaml`
-provisions Canonical Kubernetes and LXD, and bootstraps a controller on each. Ensure
-the Kubernetes controller is active in your Juju client before running the tests. An
-example run command in the root directory is as follows:
+To run a charm integration test, the charm file and rock have to be provided as input.
+You need an LXD and a Kubernetes cloud to run the tests; `concierge.yaml` provisions
+Canonical Kubernetes and LXD, and bootstraps a controller on each. Ensure the Kubernetes
+controller is active in your Juju client before running the tests.
 
 ### GARM E2E
 

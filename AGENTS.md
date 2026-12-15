@@ -9,13 +9,11 @@ guidance in `.github/instructions/` and the human-facing `CONTRIBUTING.md`.
 | Path | Contents |
 | --- | --- |
 | `charms/` | Two Juju charms (see below) plus shared integration tests in `charms/tests/integration/`, the GARM end-to-end test in `charms/tests/e2e/`, and model-free tests of that shared test-support code in `charms/tests/unit/`. |
-| `cmd/` | Go CLI entry point: `waiting-p80-report`. |
 | `garm-rockcraft.yaml`, `build-garm-rock.sh` (repo root) | GARM rock/image build definitions and build script. |
 | `docs/` | Diátaxis-structured docs (Read the Docs). ADRs in `docs/adr/`. |
 | `actions/`, `runner_grafana_dashboards/` | A GitHub Action and runner-host dashboards. |
 | `parts`, `prime`, `stage`, `**/lib/charms/**` | **Generated or vendored — do not edit.** `lib/charms/**` is auto-updated; see `.github/instructions/charms-lib-updates.instructions.md`. |
 
-The Go layout follows the [community Go project layout](https://github.com/golang-standards/project-layout).
 `README.md` has the canonical layout.
 
 ### Charms
@@ -32,10 +30,9 @@ The Go layout follows the [community Go project layout](https://github.com/golan
 - **GARM end-to-end test** (root `tox.ini`) — `tox -e garm-e2e`. Runs against a real OpenStack tenant from `garm_e2e.yaml`, is manually dispatched, one run at a time repository-wide, and is **not** a merge gate. See `CONTRIBUTING.md` §"GARM E2E".
 - **Shared test-support unit tests** (root `tox.ini`) — `tox -e charms-tests-unit`. Model-free tests for the helpers under `charms/tests/` (dispatch/credential helpers, the diagnostic redactor). A merge gate, unlike the suites that consume those helpers.
 - **`actions/` Python** — `tox -e actions-lint`, `tox -e actions-static`, `tox -e actions-unit`.
-- **Go** — `go test ./...`.
 - `charmcraft pack` — build a charm (run from the charm dir; not wired into tox).
 - **Docs spellcheck** — CI runs Vale over `docs/` with `Canonical.000-US-spellcheck` at **error** level, so an unknown technical term (e.g. `deserialize`) fails the build. Add project-specific terms — regex forms like `[Dd]eserializ(e|es|ed|ing|ation)` are supported — to `docs/.custom_wordlist.txt` (the docs `Makefile` appends it to the Canonical accept vocabulary); verify with `make -C docs spellcheck` before pushing a `docs/` change.
-- Gates from `CONTRIBUTING.md`: **cyclomatic complexity < 10** per function, and — for `garm` and `garm-configurator` only — **cognitive complexity ≤ 15** per function (enforced by `flake8-cognitive-complexity` in the per-charm `complexity` env; exceptions carry `# noqa: CCR001` plus a tracking-issue reference).
+- Gates from `CONTRIBUTING.md`: **cognitive complexity ≤ 15** per function for `garm` and `garm-configurator` (enforced by `flake8-cognitive-complexity` in the per-charm `complexity` env; exceptions carry `# noqa: CCR001` plus a tracking-issue reference).
 
 ## Charm conventions
 
@@ -69,8 +66,7 @@ For **`garm-configurator`** (plain `ops`):
 
 - New unit tests use **Scenario** (`scenario.Context` / `State` / `Relation` / `Secret`),
   not `Harness` — see `charms/garm-configurator/tests/unit/`.
-- **DO** give every Python test an arrange/act/assert docstring — the convention `STYLE.md`
-  documents for Go (`// Arrange:` comments), spelled as a docstring:
+- **DO** give every Python test an arrange/act/assert docstring:
   ```python
   def test_leader_creates_garm_secrets():
       """
@@ -93,7 +89,7 @@ For **`garm-configurator`** (plain `ops`):
 
 ## Function ordering — the step-down rule
 
-Applies to Python and Go alike: order functions and methods by the
+Applies to Python: order functions and methods by the
 ["step-down" rule](https://github.com/canonical/is-charms-contributing-guide/blob/main/src/implementation/500-function-and-method-ordering.md)
 — a module or class reads top-to-bottom, from general to specific, so **a caller sits above
 its callee**, with closely related helpers grouped adjacently. The common violation is
@@ -119,12 +115,6 @@ but some of its rules assume a hand-written `ops` charm and do **not** apply to 
 Still applicable: holistic state handling, idempotent `install`, explicit port handling, small
 `try/except` blocks scoped to custom exceptions, no Canonical-internal references in charm
 code, and **avoid `level=alive` health checks** in `rockcraft.yaml`.
-
-## Go code (`cmd/`)
-
-- Idiomatic Go; standard library first, third-party only when it's the established choice.
-- Table-driven tests; keep functions under the complexity gate.
-- `cmd/waiting-p80-report` is a standalone reporting CLI, not part of any charm.
 
 ## Existing guidance (read, don't duplicate)
 

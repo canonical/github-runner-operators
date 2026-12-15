@@ -7,10 +7,6 @@
   "schedule": [
     "* * * * 0,6"
   ],
-  "postUpdateOptions": [
-    "gomodUpdateImportPaths",
-    "gomodTidy"
-  ],
   "vulnerabilityAlerts": {
     "enabled": true
   },

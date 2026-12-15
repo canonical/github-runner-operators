@@ -4,7 +4,6 @@ on:
     paths:
       - '**/AGENTS.md'
       - 'charms/**'
-      - 'cmd/**'
       - 'scripts/check_agents_md.py'
       - 'tox.ini'
 
