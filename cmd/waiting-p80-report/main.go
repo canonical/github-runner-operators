@@ -1,8 +1,8 @@
 // Package main is a standalone CLI that extracts the daily P80 of GitHub runner
-// job waiting time from the planner's PostgreSQL database into a CSV.
+// job waiting time from the retired planner's PostgreSQL database into a CSV.
 //
-// It is not part of the planner charm. Run it ad hoc, from cron, or in CI. It
-// reads the planner's `job` table read-only, and counts only jobs we own
+// It is a standalone CLI, not part of any charm. Run it ad hoc, from cron, or
+// in CI. It reads the planner's `job` table read-only, and counts only jobs we own
 // (those assigned a flavor) so runners we don't manage don't skew the P80.
 //
 // Usage:

@@ -18,8 +18,7 @@ import (
 )
 
 // testSchema is a dedicated schema for e2e test isolation, so this test does not
-// mutate the shared public schema used by internal/database integration tests
-// when packages run in parallel.
+// mutate the shared public schema when other test packages run in parallel.
 const testSchema = "waiting_p80_e2e"
 
 // withSearchPath returns a copy of dsn with search_path set to the given schema
@@ -42,8 +41,7 @@ func withSearchPath(t *testing.T, dsn, schema string) string {
 // TestReport_EndToEnd seeds jobs with known waiting times into a real Postgres
 // (POSTGRESQL_DB_CONNECT_STRING) using an isolated schema and asserts the
 // report query returns the expected daily P80 and sample_count. Requires
-// -tags=integration and a live DB, mirroring the pattern in
-// internal/database/database_test.go.
+// -tags=integration and a live DB.
 func TestReport_EndToEnd(t *testing.T) {
 	dsn := os.Getenv("POSTGRESQL_DB_CONNECT_STRING")
 	if dsn == "" {

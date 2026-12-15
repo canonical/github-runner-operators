@@ -99,9 +99,8 @@ git clone https://github.com/canonical/github-runner-operators.git
 
 The code structure is as follows
 
-- `internal/`: Internal Go libraries for the applications
-- `cmd/`: Entry points for Go applications (waiting-p80-report, webhook-gateway)
-- `charms/`: Entry point for charms (garm, garm-configurator, webhook-gateway-operator)
+- `cmd/`: Entry point for the `waiting-p80-report` Go CLI
+- `charms/`: Entry point for charms (garm, garm-configurator)
 
 ### Style
 
@@ -121,39 +120,27 @@ Run unit tests using:
 go test -race -v ./...
 ```
 
-Currently, the internal database package is only covered by integration tests. You can run the database integration tests using:
+Run `waiting-p80-report` integration tests using:
 
 ```shell
-POSTGRESQL_DB_CONNECT_STRING="postgres://postgres:password@localhost:5432/postgres?sslmode=disable" go test -cover -tags=integration -v ./internal/database 
+POSTGRESQL_DB_CONNECT_STRING="postgres://postgres:password@localhost:5432/postgres?sslmode=disable" go test -v -cover -tags=integration -race ./cmd/waiting-p80-report/...
 ```
-It assumes you have access to a Postgres server running reachable at $POSTGRESQL_DB_CONNECT_STRING.
+
+It assumes you have access to a Postgres server reachable at $POSTGRESQL_DB_CONNECT_STRING.
 You can use `docker` to run a Postgres server locally:
+
 ```shell
 docker run -d --rm --name postgres -e POSTGRES_PASSWORD=password -p 5432:5432 postgres:16.11
 ```
 
-Run `webhook-gateway` integration tests using:
-
-```shell
-APP_WEBHOOK_SECRET_VALUE=fake APP_PORT=8080 RABBITMQ_CONNECT_STRING="amqp://guest:guest@localhost:5672/" go test -v -cover -tags=integration -race ./cmd/webhook-gateway/...
-```
-
-It assumes you have access to a RabbitMQ server running reachable at $RABBITMQ_CONNECT_STRING.
-You can use `docker` to run a RabbitMQ server locally:
-
-```shell
-docker run -d  --rm --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:4-management
-```
-
 ### Test design
 
-We intend to have unit tests for all the logic in the internal packages (located in the `internal/` directory).
-Unit tests should test the logic in isolation using mocks/fakes for external dependencies. They should be fast to execute.
+Go unit tests should test the logic in isolation using mocks/fakes for external dependencies. They should be fast to execute.
 
 Integration tests should test the integration of various components together.
-There should be at least an integration test located in the main package of the application they are testing (e.g. in `cmd/webhook-gateway/main_test.go` for the webhook gateway application).
+There should be at least an integration test located in the main package of the application they are testing.
 
-In addition to application integration tests, we also have charm integration tests located in the `charms/tests/integration` directory. These tests should test the charm 
+We also have charm integration tests located in the `charms/tests/integration` directory. These tests should test the charm 
 deployment and its integration with other charms. These tests are usually slower than application integration tests, and
 should not cover application logic tests; those should be covered in the application integration test.
 Aim to focus the charm integration tests only on operational aspects. E.g.
@@ -170,11 +157,6 @@ Aim to keep all tests (unit, integration, charm integration)
 - Easy to set up locally
 
 in order to be able to have fast iterations during development.
-
-### Coverage
-
-We require at least 85% code coverage for all internal packages. New code that lowers the current coverage
-should be avoided and discouraged during code reviews.
 
 ### Cyclomatic complexity
 
@@ -194,13 +176,12 @@ issue that lists the function for refactoring in an upcoming PR.
 
 ### Charm development
 
-The `garm` and `webhook-gateway-operator` charms use the
+The `garm` charm uses the
 [12 factor app pattern](https://canonical.com/juju/docs/12-factor/latest/);
 `garm-configurator` is a plain `ops` charm.
-In order to build the `charm-name` rock, use the
-`build-charm-name-rock.sh` script.
+In order to build the GARM rock, use the `build-garm-rock.sh` script.
 
-The respective charm code is in the `charms/charm-name` directory.
+The respective charm code is in the `charms/<charm>` directory.
 
 Integration tests for the charm are in the `charms/tests/integration` directory.
 
@@ -212,30 +193,6 @@ You would need an LXD and a Kubernetes cloud to run the tests; `concierge.yaml`
 provisions Canonical Kubernetes and LXD, and bootstraps a controller on each. Ensure
 the Kubernetes controller is active in your Juju client before running the tests. An
 example run command in the root directory is as follows:
-
-Before running `webhook-gateway-integration`, export the GitHub App credentials
-required by `test_webhook_redelivery.py`:
-
-```shell
-export TEST_GITHUB_APP_ID=<github-app-id>
-export TEST_GITHUB_APP_INSTALLATION_ID=<github-app-installation-id>
-export TEST_GITHUB_APP_PRIVATE_KEY='<pem-private-key>'
-export TEST_GITHUB_PATH=<github-org/github-repo>
-```
-
-```shell
-tox -e webhook-gateway-integration --  --charm-file ./github-runner-webhook-gateway_amd64.charm --webhook-gateway-image localhost:32000/webhook-gateway:0.1
-```
-
-To add the rock to a local registry at `localhost:32000` — MicroK8s ships one as an
-addon; on Canonical Kubernetes you supply your own — use the following command:
-
-```shell
-rockcraft.skopeo copy \
-  --insecure-policy --dest-tls-verify=false \
-  oci-archive:webhook-gateway_0.1_amd64.rock \
-  docker://localhost:32000/webhook-gateway:0.1
-```
 
 ### GARM E2E
 

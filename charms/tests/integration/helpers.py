@@ -2,13 +2,11 @@
 # See LICENSE file for licensing details.
 import base64
 import itertools
-import json
 import os
 import time
 from dataclasses import dataclass
 from typing import Any
 
-import jubilant
 import pytest
 from github import Github, GithubException
 from github.Auth import AppAuth, AppInstallationAuth
@@ -16,7 +14,6 @@ from github.Auth import AppAuth, AppInstallationAuth
 GITHUB_APP_ID_ENV_VAR = "TEST_GITHUB_APP_ID"
 GITHUB_APP_INSTALLATION_ID_ENV_VAR = "TEST_GITHUB_APP_INSTALLATION_ID"
 GITHUB_APP_PRIVATE_KEY_ENV_VAR = "TEST_GITHUB_APP_PRIVATE_KEY"
-GITHUB_PATH_ENV_VAR = "TEST_GITHUB_PATH"
 
 E2E_GITHUB_APP_ID_ENV_VAR = "E2E_GITHUB_APP_ID"
 E2E_GITHUB_APP_INSTALLATION_ID_ENV_VAR = "E2E_GITHUB_APP_INSTALLATION_ID"
@@ -74,30 +71,6 @@ PG8an+PHNVGDEj1cOOwp/YNQieRp/WPH6bpBtwwe0r6pQZQ=
 -----END RSA PRIVATE KEY-----"""
 
 
-def poll_grafana_dashboard_templates(
-    juju: jubilant.Juju, consumer_unit: str, attempts: int = 24, interval: int = 5
-) -> dict[str, Any]:
-    """Poll for dashboard templates via the grafana-dashboard consumer's relation data.
-
-    Checks show-unit on the consumer side, where application-data contains
-    the provider's data (including the dashboards key).
-    Returns the templates dict if found, or an empty dict after all attempts are exhausted.
-    """
-    for _ in range(attempts):
-        stdout = juju.cli("show-unit", consumer_unit, "--format=json")
-        result = json.loads(stdout)
-        for relation in result[consumer_unit]["relation-info"]:
-            if relation["endpoint"] == "require-grafana-dashboard":
-                dashboards_raw = relation["application-data"].get("dashboards")
-                if dashboards_raw:
-                    dashboards = json.loads(dashboards_raw)
-                    templates = dashboards.get("templates", {})
-                    if templates:
-                        return templates
-        time.sleep(interval)
-    return {}
-
-
 def required_env(name: str) -> str:
     """Return a required environment variable or fail the running test."""
     value = os.environ.get(name)
@@ -150,20 +123,6 @@ def create_github_app_client(env: GithubAppEnv = INTEGRATION_APP_ENV) -> Github:
         installation_id=required_int_env(env.installation_id),
     )
     return Github(auth=installation_auth)
-
-
-def trigger_failed_workflow_job_delivery(
-    repo_path: str,
-    workflow_path: str,
-) -> None:
-    """Dispatch a workflow run to emit a workflow_job event for webhook redelivery tests."""
-    github_client = create_github_app_client()
-    repo = github_client.get_repo(repo_path)
-    workflow = repo.get_workflow(workflow_path)
-    # throw=True: the default returns False on error, so a dispatch the App is not
-    # permitted to make would leave the test asserting against the webhook ping
-    # delivery alone and still passing.
-    workflow.create_dispatch(ref=repo.default_branch, throw=True)
 
 
 def dispatch_workflow(

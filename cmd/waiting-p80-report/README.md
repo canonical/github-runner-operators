@@ -1,13 +1,12 @@
 # waiting-p80-report
 
 Standalone CLI that extracts the daily P80 of GitHub runner job waiting time from the
-planner's PostgreSQL `job` table into a CSV. It is **not** part of the planner charm; no
+retired planner's PostgreSQL `job` table into a CSV. It is **not** part of any charm; no
 charm, migration, or metric change is required. Run it from cron, CI, or a laptop.
 
-The waiting time for each job is already stored durably as `started_at - created_at`
-(`internal/database/migrations/0001_init.up.sql`), and the `job` table has no TTL, so any past
-day's P80 can be recomputed on demand — point the tool at a date range and it recomputes
-every day from history.
+The waiting time for each job is already stored durably as `started_at - created_at` in the
+planner's `job` table, and the table has no TTL, so any past day's P80 can be recomputed on
+demand — point the tool at a date range and it recomputes every day from history.
 
 ## Usage
 
@@ -63,6 +62,5 @@ is not repeated on each append):
 
 - Unit tests (no DB needed): `go test ./cmd/waiting-p80-report/...`
 - End-to-end test (requires Postgres): `go test -tags=integration ./cmd/waiting-p80-report/...`
-  with `POSTGRESQL_DB_CONNECT_STRING` set. The e2e test is `//go:build integration` tagged,
-  mirroring `internal/database/database_test.go`; CI runs it against a `postgres:16.14`
-  service container.
+  with `POSTGRESQL_DB_CONNECT_STRING` set. The e2e test is `//go:build integration` tagged;
+  CI runs it against a `postgres:19.0` service container.

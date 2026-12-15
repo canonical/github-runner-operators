@@ -21,10 +21,11 @@ Configure branch protection to require **only** the following status check conte
 
 ### Required Status Checks
 
-- `Run Unit and Lint Tests` - from `tests.yaml`
-- `integration-status-check` - from `webhook_gateway_tests.yaml`
-- `terraform-status-check` - from `test_terraform_webhook_module.yaml`
-- `terraform-lint-status-check` - from `lint_terraform_webhook.yaml`
+- `Required Integration Test Status Checks` - from `charms_integration.yaml`
+- `Test Go CLI` - from `go_tests.yaml`
+- `terraform-status-check` - from `test_terraform_garm_configurator_module.yaml`
+- `terraform-lint-status-check` - from `lint_terraform_garm_configurator.yaml`
+- `rtd-docs-checks / Automatic doc checks / ...` - from `docs_rtd.yaml`
 
 **Important**: Do NOT require the individual test jobs like `integration-test`, `charm-integration-tests`, `test-terraform`, or `validate`. These jobs may be skipped, which would block merging.
 

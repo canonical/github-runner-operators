@@ -5,7 +5,6 @@ on:
       - '**/AGENTS.md'
       - 'charms/**'
       - 'cmd/**'
-      - 'internal/**'
       - 'scripts/check_agents_md.py'
       - 'tox.ini'
 

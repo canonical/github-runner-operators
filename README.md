@@ -6,9 +6,6 @@ self-hosted GitHub Actions runners.
 
 ## Repository layout
 
-The Go application code (`cmd/`, `internal/`) follows the
-[community Go project layout](https://github.com/golang-standards/project-layout).
-
 ```
 actions/
   enable-log-forwarding/    # GitHub Action: enable log forwarding on runners
@@ -17,13 +14,6 @@ charms/
   garm/                     # Juju charm: GARM
   garm-configurator/        # Juju charm: GARM Configurator
   tests/                    # Shared charm tests (unit, integration, e2e)
-  webhook-gateway-operator/ # Juju charm: GitHub webhook gateway
-
-cmd/
-  waiting-p80-report/       # Application entry point: p80 job waiting time report
-  webhook-gateway/          # Application entry point: webhook gateway
-
-internal/                   # Shared Go packages
 
 docs/                       # Documentation
 
@@ -51,7 +41,7 @@ in the documentation for their roles and integrations.
 ## Get started
 
 Start with the GARM
-[tutorial](docs/tutorial/garm.md).
+[tutorial](docs/tutorial/garm.md). 
 
 For per-charm roles and integrations, see
 [Charms](docs/reference/charms.md). 
