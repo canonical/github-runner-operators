@@ -38,14 +38,9 @@ scripts/                    # Repository maintenance scripts (e.g. AGENTS.md che
 
 ## Charms
 
-This repository contains four charms, representing two different architectures:
-
-The planner architecture, which is no longer in active development,
-is implemented by the **planner-operator** and the **webhook-gateway-operator** charms.
-
-The other architecture is based on
-[GitHub Actions Runner Manager (GARM)](https://github.com/cloudbase/garm) and is implemented by
-the **garm** and **garm-configurator** charms.
+This repository contains two charms based on
+[GitHub Actions Runner Manager (GARM)](https://github.com/cloudbase/garm), implemented by the
+**garm** and **garm-configurator** charms.
 
 See [Charms](https://canonical.com/juju/docs/github-runner-charms/latest/reference/charms/)
 in the documentation for their roles and integrations.
@@ -56,13 +51,11 @@ in the documentation for their roles and integrations.
 |------|---------|
 | `garm` | https://charmhub.io/garm |
 | `garm-configurator` | https://charmhub.io/garm-configurator |
-| `github-runner-planner` | https://charmhub.io/github-runner-planner |
-| `github-runner-webhook-gateway` | https://charmhub.io/github-runner-webhook-gateway |
 
 ## Get started
 
-For the current GARM architecture, start with
-[tutorial](docs/tutorial/garm.md). 
+Start with the GARM
+[tutorial](docs/tutorial/garm.md).
 
 For per-charm roles and integrations, see
 [Charms](docs/reference/charms.md). 
