@@ -4,7 +4,7 @@ This document explains the processes and practices recommended for contributing 
 
 ## Overview
 
-- Generally, before developing enhancements to this code base, you should consider [opening an issue](https://github.com/canonical/github-runner-operator/issues) explaining your use case.
+- Generally, before developing enhancements to this code base, you should consider [opening an issue](https://github.com/canonical/github-runner-operators/issues) explaining your use case.
 - If you would like to chat with us about your use-cases or proposed implementation, you can reach us at [Canonical Charm Development Matrix public channel](https://matrix.to/#/#charmhub-charmdev:ubuntu.com) or [Discourse](https://discourse.charmhub.io/).
 - All enhancements require review before being merged. Code review typically examines
   - code quality
@@ -89,7 +89,7 @@ To add signatures on your commits, follow the
 
 ## Develop
 
-For any problems with these charms, please [report bugs here](https://github.com/canonical/github-runner-operator/issues).
+For any problems with these charms, please [report bugs here](https://github.com/canonical/github-runner-operators/issues).
 
 The code can be downloaded as follows:
 
