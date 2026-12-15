@@ -238,12 +238,9 @@ myst_fence_as_directive = {"mermaid"}
 exclude_patterns = [
     "doc-cheat-sheet*",
     ".venv*",
-<<<<<<< before updating
     "adr/*",
     "changelog.md",
-=======
     "_dev",
->>>>>>> after updating
 ]
 
 html_css_files = [
