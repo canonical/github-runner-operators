@@ -4,14 +4,10 @@ import base64
 import json
 import logging
 import os
-import secrets
-import string
 import subprocess
 import textwrap
-from contextlib import suppress
 import time
 from typing import Any, Iterator
-from uuid import uuid4
 
 import jubilant
 import pytest
@@ -28,10 +24,6 @@ from urllib3.util.retry import Retry
 
 from tests.integration.helpers import (
     E2E_APP_ENV,
-    GITHUB_APP_PRIVATE_KEY_ENV_VAR,
-    GITHUB_PATH_ENV_VAR,
-    create_github_app_client,
-    required_env,
     TEST_RSA_PRIVATE_KEY,
 )
 
@@ -158,194 +150,10 @@ def garm_app_image_fixture(request: pytest.FixtureRequest) -> str:
     return image
 
 
-@pytest.fixture(name="planner_charm_file", scope="module")
-def planner_charm_file_fixture(charm_paths) -> str:
-    """Return the path to the built planner charm file."""
-    return charm_paths["github-runner-planner"].path
-
-
-@pytest.fixture(name="planner_app_image", scope="module")
-def planner_app_image_fixture(charm_resource_images) -> str:
-    """Return the OCI image reference for the planner app-image resource."""
-    return charm_resource_images["github-runner-planner"]["app-image"]
-
-
-@pytest.fixture(name="webhook_gateway_charm_file", scope="module")
-def webhook_gateway_charm_file_fixture(charm_paths) -> str:
-    """Return the path to the built webhook gateway charm file."""
-    return charm_paths["github-runner-webhook-gateway"].path
-
-
-@pytest.fixture(name="webhook_gateway_app_image", scope="module")
-def webhook_gateway_app_image_fixture(charm_resource_images) -> str:
-    """Return the OCI image reference for the webhook gateway app-image resource."""
-    return charm_resource_images["github-runner-webhook-gateway"]["app-image"]
-
-
 @pytest.fixture(name="garm_configurator_charm_file", scope="module")
 def garm_configurator_charm_file_fixture(request: pytest.FixtureRequest) -> str:
     """Return the garm-configurator charm to deploy: Charmhub name or built file."""
     return charm_under_test(request, "garm-configurator")
-
-
-def _generate_admin_token() -> str:
-    alphabet = string.ascii_letters + string.digits + "_-"
-    suffix = "".join(secrets.choice(alphabet) for _ in range(20))
-    return f"planner_v0_{suffix}"
-
-
-@pytest.fixture(scope="module", name="planner_admin_token_value")
-def planner_admin_token_value_fixture() -> str:
-    """Generate and return the planner admin token value for this test module."""
-    return _generate_admin_token()
-
-
-@pytest.fixture(scope="module", name="planner_admin_token_uri")
-def create_planner_admin_token_uri_fixture(
-    juju: jubilant.Juju, planner_admin_token_value: str
-) -> str:
-    """Create a Juju secret for the planner admin token and return its URI.
-
-    Secret is created before the app is deployed so it can be referenced in config.
-    Granting to the app is done after deploy in the planner_app fixture.
-    """
-    secret_uri = juju.add_secret(
-        name="planner-admin-token", content={"value": planner_admin_token_value}
-    )
-    return secret_uri
-
-
-@pytest.fixture(scope="module", name="planner_app")
-def deploy_planner_app_fixture(
-    juju: jubilant.Juju,
-    planner_charm_file: str,
-    planner_app_image: str,
-    planner_admin_token_uri: str,
-) -> str:
-    """Deploy the planner application with its OCI image and admin token secret.
-
-    - Deploys the planner charm with the provided image resource.
-    - Waits for the application to block pending configuration.
-    - Grants the pre-created admin token secret to the application.
-    - Sets required configuration including the secret reference and metrics port.
-
-    Returns the application name once initial configuration is applied.
-    """
-    app_name = "github-runner-planner"
-
-    resources = {
-        "app-image": planner_app_image,
-    }
-    juju.deploy(charm=planner_charm_file, app=app_name, resources=resources)
-    juju.wait(
-        lambda status: jubilant.all_blocked(status, app_name),
-        timeout=6 * 60,
-        delay=10,
-    )
-    juju.grant_secret(planner_admin_token_uri, app_name)
-    juju.config(
-        app_name, values={"metrics-port": 9464, "admin-token": planner_admin_token_uri}
-    )
-    return app_name
-
-
-@pytest.fixture(scope="module", name="user_token")
-def user_token_fixture(
-    juju: jubilant.Juju,
-    planner_app: str,
-    planner_admin_token_value: str,
-) -> str:
-    """Create a regular user token from the planner app using the admin token and return it."""
-    status = juju.status()
-    unit = f"{planner_app}/0"
-    planner_ip = status.apps[planner_app].units[unit].address
-    url = f"http://{planner_ip}:8080/api/v1/auth/token/github-runner"
-    headers = {"Authorization": f"Bearer {planner_admin_token_value}"}
-    resp = requests.post(url, headers=headers, timeout=30)
-    resp.raise_for_status()
-    data = resp.json()
-    token = data.get("token", "")
-    assert token, "expected non-empty user token from planner"
-    return token
-
-
-@pytest.fixture(scope="module", name="webhook_gateway_app")
-def deploy_webhook_gateway_app_fixture(
-    juju: jubilant.Juju, webhook_gateway_charm_file: str, webhook_gateway_app_image: str
-) -> str:
-    """Deploy the webhook gateway application with its OCI image and secret.
-
-    - Deploys the webhook gateway charm with the provided image resource.
-    - Waits for the application to block pending configuration.
-    - Creates and grants a placeholder webhook secret to the application.
-    - Configures the application with the secret and metrics port.
-
-    Returns the application name once initial configuration is applied.
-    """
-    app_name = "github-runner-webhook-gateway"
-
-    resources = {
-        "app-image": webhook_gateway_app_image,
-    }
-    juju.deploy(charm=webhook_gateway_charm_file, app=app_name, resources=resources)
-    juju.wait(
-        lambda status: jubilant.all_blocked(status, app_name),
-        timeout=6 * 60,
-        delay=10,
-    )
-    secret_uri = juju.add_secret(name="webhook", content={"value": "fake-secret"})
-    juju.grant_secret(secret_uri, app_name)
-    juju.config(app_name, values={"webhook-secret": secret_uri, "metrics-port": 9464})
-    return app_name
-
-
-@pytest.fixture(scope="module", name="rabbitmq")
-def deploy_rabbitmq_server_fixture(juju: jubilant.Juju) -> str:
-    """Deploy rabbitmq charm (without integrations)."""
-    rabbitmq_app = "rabbitmq-k8s"
-    juju.deploy(rabbitmq_app, channel="3.12/edge", trust=True)
-    juju.wait(
-        lambda status: jubilant.all_active(status, rabbitmq_app),
-        timeout=(10 * 60),
-        delay=30,
-    )
-    return rabbitmq_app
-
-
-@pytest.fixture(scope="module", name="webhook_gateway_with_rabbitmq")
-def integrate_webhook_gateway_rabbitmq_fixture(
-    juju: jubilant.Juju, webhook_gateway_app: str, rabbitmq: str
-) -> str:
-    """Integrate webhook gateway with rabbitmq.
-
-    Returns the webhook gateway app name after ensuring integration is active.
-    """
-    juju.integrate(webhook_gateway_app, rabbitmq)
-    juju.wait(
-        lambda status: jubilant.all_active(status, webhook_gateway_app),
-        timeout=(10 * 60),
-        delay=30,
-    )
-    return webhook_gateway_app
-
-@pytest.fixture(name="github_test_hook")
-def github_test_hook_fixture():
-    """Create and cleanup a temporary webhook in the test repository."""
-    github_path = required_env(GITHUB_PATH_ENV_VAR)
-    github_client = create_github_app_client()
-    repo = github_client.get_repo(github_path)
-    hook = repo.create_hook(
-        name="web",
-        events=["workflow_job"],
-        config={
-            "url": f"http://unreachable.url/{uuid4().hex}",
-            "content_type": "json",
-            "insecure_ssl": "0",
-        },
-    )
-    yield hook
-    with suppress(Exception):
-        hook.delete()
 
 
 @pytest.fixture(scope="module", name="postgresql")
@@ -361,25 +169,6 @@ def deploy_postgresql_server_fixture(juju: jubilant.Juju) -> str:
     return postgresql_app
 
 
-@pytest.fixture(scope="module", name="planner_with_integrations")
-def integrate_planner_rabbitmq_postgresql_fixture(
-    juju: jubilant.Juju, planner_app: str, rabbitmq: str, postgresql: str
-) -> str:
-    """Integrate planner with rabbitmq and postgresql.
-
-    Returns the planner app name after ensuring all integrations are active.
-    """
-    juju.integrate(planner_app, rabbitmq)
-    juju.integrate(planner_app, postgresql)
-
-    juju.wait(
-        lambda status: jubilant.all_active(status, planner_app),
-        timeout=(10 * 60),
-        delay=30,
-    )
-    return planner_app
-
-
 @pytest.fixture(scope="module", name="any_charm_grafana_consumer_app")
 def deploy_any_charm_grafana_consumer_app_fixture(juju: jubilant.Juju) -> str:
     """Deploy any charm to act as a grafana-dashboard consumer."""
@@ -389,46 +178,6 @@ def deploy_any_charm_grafana_consumer_app_fixture(juju: jubilant.Juju) -> str:
         "any-charm",
         app=app_name,
         channel="latest/beta",
-    )
-    juju.wait(
-        lambda status: jubilant.all_active(status, app_name),
-        timeout=10 * 60,
-        delay=10,
-    )
-    return app_name
-
-
-@pytest.fixture(scope="module", name="any_charm_github_runner_app")
-def deploy_any_charm_github_runner_app_fixture(juju: jubilant.Juju) -> str:
-    """Deploy any charm to act as a GitHub runner application."""
-    app_name = "github-runner"
-
-    any_charm_src_overwrite = {
-        "any_charm.py": textwrap.dedent("""\
-            from any_charm_base import AnyCharmBase
-
-            class AnyCharm(AnyCharmBase):
-                def __init__(self, *args, **kwargs):
-                    super().__init__(*args, **kwargs)
-                    self.framework.observe(
-                        self.on['require-github-runner-planner-v0'].relation_joined,
-                        self._on_planner_relation_joined,
-                    )
-
-                def _on_planner_relation_joined(self, event):
-                    if self.unit.is_leader():
-                        event.relation.data[self.app]["flavor"] = "test-relation-flavor"
-                        event.relation.data[self.app]["platform"] = "github"
-                        event.relation.data[self.app]["labels"] = '["self-hosted","linux"]'
-                        event.relation.data[self.app]["priority"] = "75"
-                        event.relation.data[self.app]["minimum-pressure"] = "0"
-            """),
-    }
-    juju.deploy(
-        "any-charm",
-        app=app_name,
-        channel="latest/beta",
-        config={"src-overwrite": json.dumps(any_charm_src_overwrite)},
     )
     juju.wait(
         lambda status: jubilant.all_active(status, app_name),
@@ -546,13 +295,8 @@ def _credential_sentinels() -> list[str]:
         os.environ.get("OS_PASSWORD", ""),
         os.environ.get("OS_USERNAME", ""),
     ]
-    for key_env in (
-        GITHUB_APP_PRIVATE_KEY_ENV_VAR,
-        E2E_APP_ENV.private_key,
-    ):
-        encoded_key = os.environ.get(key_env, "")
-        if not encoded_key:
-            continue
+    encoded_key = os.environ.get(E2E_APP_ENV.private_key, "")
+    if encoded_key:
         values.append(encoded_key)
         try:
             # validate=True for the reason github_app_private_key states: the

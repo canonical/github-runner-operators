@@ -31,10 +31,6 @@ environment:
   E2E_GITHUB_APP_ID: '$(HOST: echo "${E2E_GITHUB_APP_ID:-}")'
   E2E_GITHUB_APP_INSTALLATION_ID: '$(HOST: echo "${E2E_GITHUB_APP_INSTALLATION_ID:-}")'
   E2E_GITHUB_APP_PRIVATE_KEY: '$(HOST: echo "${E2E_GITHUB_APP_PRIVATE_KEY:-}")'
-  TEST_GITHUB_APP_ID: '$(HOST: echo "${TEST_GITHUB_APP_ID:-}")'
-  TEST_GITHUB_APP_INSTALLATION_ID: '$(HOST: echo "${TEST_GITHUB_APP_INSTALLATION_ID:-}")'
-  TEST_GITHUB_APP_PRIVATE_KEY: '$(HOST: echo "${TEST_GITHUB_APP_PRIVATE_KEY:-}")'
-  TEST_GITHUB_PATH: '$(HOST: echo "${TEST_GITHUB_PATH:-}")'
   OS_AUTH_URL: '$(HOST: echo "${OS_AUTH_URL:-}")'
   OS_USERNAME: '$(HOST: echo "${OS_USERNAME:-}")'
   OS_PASSWORD: '$(HOST: echo "${OS_PASSWORD:-}")'
@@ -67,10 +63,6 @@ integration-suites:
       TOX_ENV: charms-integration
     pytest-environment-template: |
       OPCLI_ARTIFACTS_BUILD_YAML={{ env.get("OPCLI_ARTIFACTS_BUILD_YAML", "") }}
-      TEST_GITHUB_APP_ID={{ env.get("TEST_GITHUB_APP_ID", "") }}
-      TEST_GITHUB_APP_INSTALLATION_ID={{ env.get("TEST_GITHUB_APP_INSTALLATION_ID", "") }}
-      TEST_GITHUB_APP_PRIVATE_KEY={{ env.get("TEST_GITHUB_APP_PRIVATE_KEY", "") }}
-      TEST_GITHUB_PATH={{ env.get("TEST_GITHUB_PATH", "") }}
   charms/tests/e2e/:
     summary: GARM end-to-end test on ProdStack
     kill-timeout: 120m

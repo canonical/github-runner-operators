@@ -16,7 +16,7 @@ from github import GithubException
 from github.PaginatedList import PaginatedListBase
 
 from tests.integration.helpers import (
-    INTEGRATION_APP_ENV,
+    E2E_APP_ENV,
     TEST_RSA_PRIVATE_KEY,
     dispatch_workflow,
     github_app_private_key,
@@ -118,9 +118,9 @@ def test_github_app_private_key_accepts_either_form(monkeypatch, stored: str):
     assert: Both yield the same PEM, so a key pasted directly and a key encoded for
         transport authenticate identically.
     """
-    monkeypatch.setenv(INTEGRATION_APP_ENV.private_key, stored)
+    monkeypatch.setenv(E2E_APP_ENV.private_key, stored)
 
-    assert github_app_private_key(INTEGRATION_APP_ENV) == TEST_RSA_PRIVATE_KEY
+    assert github_app_private_key(E2E_APP_ENV) == TEST_RSA_PRIVATE_KEY
 
 
 def test_github_app_private_key_rejects_a_mangled_value(monkeypatch):
@@ -130,10 +130,10 @@ def test_github_app_private_key_rejects_a_mangled_value(monkeypatch):
     assert: It fails naming the variable, rather than decoding to plausible bytes that
         would surface later as an opaque authentication error.
     """
-    monkeypatch.setenv(INTEGRATION_APP_ENV.private_key, "not a key!!")
+    monkeypatch.setenv(E2E_APP_ENV.private_key, "not a key!!")
 
-    with pytest.raises(pytest.fail.Exception, match=INTEGRATION_APP_ENV.private_key):
-        github_app_private_key(INTEGRATION_APP_ENV)
+    with pytest.raises(pytest.fail.Exception, match=E2E_APP_ENV.private_key):
+        github_app_private_key(E2E_APP_ENV)
 
 
 def test_dispatch_workflow_returns_the_new_run_id(no_sleep):

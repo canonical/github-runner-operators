@@ -4,7 +4,7 @@ This document explains the processes and practices recommended for contributing 
 
 ## Overview
 
-- Generally, before developing enhancements to this code base, you should consider [opening an issue](https://github.com/canonical/github-runner-operator/issues) explaining your use case.
+- Generally, before developing enhancements to this code base, you should consider [opening an issue](https://github.com/canonical/github-runner-operators/issues) explaining your use case.
 - If you would like to chat with us about your use-cases or proposed implementation, you can reach us at [Canonical Charm Development Matrix public channel](https://matrix.to/#/#charmhub-charmdev:ubuntu.com) or [Discourse](https://discourse.charmhub.io/).
 - All enhancements require review before being merged. Code review typically examines
   - code quality
@@ -89,7 +89,7 @@ To add signatures on your commits, follow the
 
 ## Develop
 
-For any problems with these charms, please [report bugs here](https://github.com/canonical/github-runner-operator/issues).
+For any problems with these charms, please [report bugs here](https://github.com/canonical/github-runner-operators/issues).
 
 The code can be downloaded as follows:
 
@@ -99,79 +99,39 @@ git clone https://github.com/canonical/github-runner-operators.git
 
 The code structure is as follows
 
-- `internal/`: Internal Go libraries for the applications
-- `cmd/`: Entry points for Go applications (planner, waiting-p80-report, webhook-gateway)
-- `charms/`: Entry point for charms (garm, garm-configurator, planner-operator,
-  webhook-gateway-operator)
+- `charms/`: Entry point for charms (garm, garm-configurator)
+- `actions/`: GitHub Actions maintained in this repository
 
 ### Style
 
-The applications written in this repository are written in Go.
-We like to follow idomatic Go practices and community standards when writing Go code.
-We have added an instruction file `go.instructions.md` in `.github/instructions.md` that is used by GitHub Copilot to help you write code that follows these practices.
-We have added a [Style Guide](./STYLE.md) that you can refer to for more details.
+Follow the existing style and run the per-charm `tox -c tox.toml` lint and static checks before submitting changes.
 
 ### Test
 
-This project uses standard Go testing tools for unit tests and integration tests.
-You can have a look at the GitHub actions workflows in `.github/workflows/` to see how the tests are run in CI.
+This project uses `tox` and `pytest` for charm unit, integration and shared test-support tests.
+You can look at the GitHub Actions workflows in `.github/workflows/` to see how tests run in CI.
 
-Run unit tests using:
-
-```shell
-go test -race -v ./...
-```
-
-Currently, the internal database package is only covered by integration tests. You can run the database integration tests using:
+Run the shared test-support unit tests from the repository root using:
 
 ```shell
-POSTGRESQL_DB_CONNECT_STRING="postgres://postgres:password@localhost:5432/postgres?sslmode=disable" go test -cover -tags=integration -v ./internal/database 
-```
-It assumes you have access to a Postgres server running reachable at $POSTGRESQL_DB_CONNECT_STRING.
-You can use `docker` to run a Postgres server locally:
-```shell
-docker run -d --rm --name postgres -e POSTGRES_PASSWORD=password -p 5432:5432 postgres:16.11
+tox -e charms-tests-unit
 ```
 
-Run `webhook-gateway` integration tests using:
-
-```shell
-APP_WEBHOOK_SECRET_VALUE=fake APP_PORT=8080 RABBITMQ_CONNECT_STRING="amqp://guest:guest@localhost:5672/" go test -v -cover -tags=integration -race ./cmd/webhook-gateway/...
-```
-
-It assumes you have access to a RabbitMQ server running reachable at $RABBITMQ_CONNECT_STRING.
-You can use `docker` to run a RabbitMQ server locally:
-
-```shell
-docker run -d  --rm --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:4-management
-```
-
-Run `planner` integration tests using:
-
-```shell
-APP_PORT=8080 POSTGRESQL_DB_CONNECT_STRING="postgres://postgres:password@localhost:5432/postgres?sslmode=disable" RABBITMQ_CONNECT_STRING="amqp://guest:guest@localhost:5672/" go test -v -cover -tags=integration -race ./cmd/planner/...
-```
-
-It assumes you can reach postgres and rabbitmq servers as described above.
+Per-charm checks are run from each charm directory with `tox -c tox.toml`.
 
 ### Test design
 
-We intend to have unit tests for all the logic in the internal packages (located in the `internal/` directory).
-Unit tests should test the logic in isolation using mocks/fakes for external dependencies. They should be fast to execute.
+Unit tests should test logic in isolation using mocks/fakes for external dependencies and should be fast to execute.
 
-Integration tests should test the integration of various components together.
-There should be at least an integration test located in the main package of the application they are testing (e.g. in `cmd/webhook-gateway/main_test.go` for the webhook gateway application).
-
-In addition to application integration tests, we also have charm integration tests located in the `charms/tests/integration` directory. These tests should test the charm 
-deployment and its integration with other charms. These tests are usually slower than application integration tests, and
-should not cover application logic tests; those should be covered in the application integration test.
-Aim to focus the charm integration tests only on operational aspects. E.g.
+Charm integration tests live in the `charms/tests/integration` directory. They test the charm
+deployment and its integration with other charms. These tests are slower than unit tests and
+should focus on operational aspects rather than application logic. For example:
 
 - Testing if the charm deploys correctly
 - Testing if the charm config options work as expected
-- Testing if the charm integrates correctly with other charms 
+- Testing if the charm integrates correctly with other charms
 
-Aim to keep all tests (unit, integration, charm integration) 
+Aim to keep all tests (unit, integration, charm integration)
 
 - Fast to execute
 - Reliable
@@ -180,71 +140,28 @@ Aim to keep all tests (unit, integration, charm integration)
 
 in order to be able to have fast iterations during development.
 
-### Coverage
-
-We require at least 85% code coverage for all internal packages. New code that lowers the current coverage
-should be avoided and discouraged during code reviews.
-
-### Cyclomatic complexity
-
-We recommend keeping cyclomatic complexity of functions/methods below 10.
-Higher complexity leads to code that is harder to read, understand, test and maintain.
-There are exceptions where higher complexity is justified (e.g., validation, initialization),
-but those should require explicit justification using `nolint` directives.
-
 ### Cognitive complexity
 
-The `garm` and `garm-configurator` charms additionally enforce a cognitive complexity limit of 15
+The `garm` and `garm-configurator` charms enforce a cognitive complexity limit of 15
 per function (SonarSource's default) over `src` and `tests`, via `flake8-cognitive-complexity`
-(`CCR001`) in each charm's `complexity` tox environment. Cognitive complexity penalises nesting
-and interruptions to linear flow, so it catches readability problems that the flat branch count of
-cyclomatic complexity misses. Exceptions require a `# noqa: CCR001` comment referencing a tracking
-issue that lists the function for refactoring in an upcoming PR.
+(`CCR001`) in each charm's `complexity` tox environment. Exceptions require a
+`# noqa: CCR001` comment referencing a tracking issue that lists the function for refactoring
+in an upcoming PR.
 
 ### Charm development
 
-The `garm`, `planner-operator` and `webhook-gateway-operator` charms use the
+The `garm` charm uses the
 [12 factor app pattern](https://canonical.com/juju/docs/12-factor/latest/);
 `garm-configurator` is a plain `ops` charm.
-In order to build the `charm-name` rock, use the
-`build-charm-name-rock.sh` script.
+In order to build the GARM rock, use the `build-garm-rock.sh` script.
 
-The respective charm code is in the `charms/charm-name` directory.
+The respective charm code is in the `charms/<charm>` directory.
 
 Integration tests for the charm are in the `charms/tests/integration` directory.
-
-Have a look at [this tutorial](https://documentation.ubuntu.com/charmcraft/latest/tutorial/kubernetes-charm-go/)
-for a step-by-step guide to develop a Kubernetes charm using Go.
-
-To run the charm integration test, the charm file and rock has to be provided as input.
-You would need an LXD and a Kubernetes cloud to run the tests; `concierge.yaml`
-provisions Canonical Kubernetes and LXD, and bootstraps a controller on each. Ensure
-the Kubernetes controller is active in your Juju client before running the tests. An
-example run command in the root directory is as follows:
-
-Before running `webhook-gateway-integration`, export the GitHub App credentials
-required by `test_webhook_redelivery.py`:
-
-```shell
-export TEST_GITHUB_APP_ID=<github-app-id>
-export TEST_GITHUB_APP_INSTALLATION_ID=<github-app-installation-id>
-export TEST_GITHUB_APP_PRIVATE_KEY='<pem-private-key>'
-export TEST_GITHUB_PATH=<github-org/github-repo>
-```
-
-```shell
-tox -e webhook-gateway-integration --  --charm-file ./github-runner-webhook-gateway_amd64.charm --webhook-gateway-image localhost:32000/webhook-gateway:0.1
-```
-
-To add the rock to a local registry at `localhost:32000` — MicroK8s ships one as an
-addon; on Canonical Kubernetes you supply your own — use the following command:
-
-```shell
-rockcraft.skopeo copy \
-  --insecure-policy --dest-tls-verify=false \
-  oci-archive:webhook-gateway_0.1_amd64.rock \
-  docker://localhost:32000/webhook-gateway:0.1
-```
+To run a charm integration test, the charm file and rock have to be provided as input.
+You need an LXD and a Kubernetes cloud to run the tests; `concierge.yaml` provisions
+Canonical Kubernetes and LXD, and bootstraps a controller on each. Ensure the Kubernetes
+controller is active in your Juju client before running the tests.
 
 ### GARM E2E
 
@@ -314,10 +231,9 @@ If migrating from `E2E_RUNNER_IMAGE_NAME`, store the existing image UUID in
 The OpenStack username and password are **not** repository secrets. They are read at run
 time from the Vault KV v2 secret above, which must hold `username` and `password`.
 
-The `E2E_GITHUB_APP_*` trio is a GitHub App of its own, distinct from the
-`TEST_GITHUB_APP_*` one the integration suite uses. The end-to-end test registers and
-tears down a runner scale set on this repository, so its App needs `Administration:
-read & write` here, which the integration App has no reason to hold.
+The `E2E_GITHUB_APP_*` trio is a dedicated GitHub App for the end-to-end test. The
+end-to-end test registers and tears down a runner scale set on this repository, so its
+App needs `Administration: read & write` here.
 
 Paste the private key into `E2E_GITHUB_APP_PRIVATE_KEY` exactly as GitHub issues it —
 the PEM, newlines and all. The workflow reduces it to a single line before it enters the

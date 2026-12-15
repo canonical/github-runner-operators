@@ -12,6 +12,7 @@ import base64
 import yaml
 
 from tests.integration.conftest import _credential_sentinels, _redact_pebble_output
+from tests.integration.helpers import E2E_APP_ENV
 
 
 def test_redact_pebble_output_removes_environment():
@@ -54,7 +55,7 @@ def test_redact_pebble_output_with_sentinel_values():
 
 def test_credential_sentinels_reads_env(monkeypatch):
     """
-    arrange: OS_USERNAME, OS_PASSWORD and a base64-encoded TEST_GITHUB_APP_PRIVATE_KEY
+    arrange: OS_USERNAME, OS_PASSWORD and a base64-encoded E2E_GITHUB_APP_PRIVATE_KEY
         set in the environment.
     act: Call _credential_sentinels.
     assert: The username, the raw password, the base64 form, and its decoded PEM form
@@ -64,7 +65,7 @@ def test_credential_sentinels_reads_env(monkeypatch):
     encoded_key = base64.b64encode(pem_body.encode()).decode()
     monkeypatch.setenv("OS_USERNAME", "tenant-bot")
     monkeypatch.setenv("OS_PASSWORD", "super-secret-pw")
-    monkeypatch.setenv("TEST_GITHUB_APP_PRIVATE_KEY", encoded_key)
+    monkeypatch.setenv(E2E_APP_ENV.private_key, encoded_key)
 
     sentinels = _credential_sentinels()
 
@@ -76,13 +77,13 @@ def test_credential_sentinels_reads_env(monkeypatch):
 
 def test_credential_sentinels_excludes_unset_vars(monkeypatch):
     """
-    arrange: None of OS_USERNAME, OS_PASSWORD nor TEST_GITHUB_APP_PRIVATE_KEY set in
+    arrange: None of OS_USERNAME, OS_PASSWORD nor E2E_GITHUB_APP_PRIVATE_KEY set in
         the environment.
     act: Call _credential_sentinels.
     assert: No sentinel values are returned, so unset credentials never masquerade as redaction targets.
     """
     monkeypatch.delenv("OS_USERNAME", raising=False)
     monkeypatch.delenv("OS_PASSWORD", raising=False)
-    monkeypatch.delenv("TEST_GITHUB_APP_PRIVATE_KEY", raising=False)
+    monkeypatch.delenv(E2E_APP_ENV.private_key, raising=False)
 
     assert _credential_sentinels() == []

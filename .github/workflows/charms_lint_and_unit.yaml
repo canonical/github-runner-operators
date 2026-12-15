@@ -23,7 +23,6 @@ jobs:
           filters: |
             charms:
               - 'charms/**'
-              - 'internal/**'
               - 'tox.ini'
               - '.github/workflows/charms_lint_and_unit.yaml'
             sigma:
@@ -39,8 +38,6 @@ jobs:
       fail-fast: false
       matrix:
         charm:
-          - charms/planner-operator
-          - charms/webhook-gateway-operator
           - charms/garm
           - charms/garm-configurator
     steps:
