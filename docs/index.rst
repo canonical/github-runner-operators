@@ -96,7 +96,6 @@ of the community channels listed above.
 
 .. toctree::
     :hidden:
-    :maxdepth: 1
 
     Tutorial <tutorial/index>
     How-to guides <how-to/index>
@@ -105,6 +104,5 @@ of the community channels listed above.
 
 .. toctree::
     :hidden:
-    :maxdepth: 1
 
     Contribute <how-to/contribute>
