@@ -4,6 +4,7 @@
 """Unit tests for garm_template."""
 
 import base64
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -13,6 +14,7 @@ from charm_state import SSHDebugInfo
 from garm_api import GarmApiError
 
 _CONN = SSHDebugInfo(host="h", port=10022, rsa_fingerprint="rsa-fp", ed25519_fingerprint="ed-fp")
+_CHARM_DIR = Path(__file__).resolve().parents[2]
 
 
 def test_ssh_debug_info_env_vars():
@@ -89,24 +91,27 @@ def test_prepend_after_shebang_empty_snippet_leaves_script_unchanged():
     assert garm_template.prepend_after_shebang(script, "") == script
 
 
-def test_apply_charmed_template_uses_shipped_base_without_fetching_it():
+def test_apply_charmed_template_uses_shipped_base(tmp_path):
     """
-    arrange: GARM has no templates and create_template returns an id.
-    act: Apply the charmed template with no debug-ssh connections.
-    assert: The shipped base is used, preserving its GARM template expressions,
-            without fetching the base body from the GARM API.
+    arrange: A charm directory with a distinct base template and no existing GARM templates.
+    act: Apply the charmed template using that charm directory.
+    assert: The uploaded template uses that directory's base and preserves its Go expression.
     """
+    template = tmp_path / "src/templates/github_linux_userdata.tmpl"
+    template.parent.mkdir(parents=True)
+    template.write_text(
+        '#!/bin/bash\necho "test bootstrap: {{ .MetadataURL }}"\n', encoding="utf-8"
+    )
     client = MagicMock()
     client.list_templates.return_value = []
     client.create_template.return_value = MagicMock(id=7)
 
-    result = garm_template.apply_charmed_template(client, [])
+    result = garm_template.apply_charmed_template(client, [], charm_dir=tmp_path)
 
     assert result == 7
-    client.get_template.assert_not_called()
     data = client.create_template.call_args.kwargs["data"]
     assert data.startswith(b"#!/bin/bash\n")
-    assert b'METADATA_URL="{{ .MetadataURL }}"' in data
+    assert b'echo "test bootstrap: {{ .MetadataURL }}"' in data
     assert b"USER=" in data
 
 
@@ -122,10 +127,10 @@ def test_apply_charmed_template_maintains_when_no_connections_and_charmed_exists
     charmed.id = 5
     client.list_templates.return_value = [charmed]
     client.get_template.return_value = MagicMock(
-        data=base64.b64encode(garm_template._build_charmed_template_data([])).decode()
+        data=base64.b64encode(garm_template._build_charmed_template_data([], _CHARM_DIR)).decode()
     )
 
-    result = garm_template.apply_charmed_template(client, [])
+    result = garm_template.apply_charmed_template(client, [], charm_dir=_CHARM_DIR)
 
     assert result == 5
     client.delete_template.assert_not_called()
@@ -139,23 +144,11 @@ def test_build_charmed_template_data_is_deterministic_for_identical_inputs():
     act: Build the charmed template twice with the same inputs.
     assert: Both calls produce identical bytes, including the unrendered GARM fields.
     """
-    first = garm_template._build_charmed_template_data([])
-    second = garm_template._build_charmed_template_data([])
+    first = garm_template._build_charmed_template_data([], _CHARM_DIR)
+    second = garm_template._build_charmed_template_data([], _CHARM_DIR)
 
     assert first == second
     assert b'METADATA_URL="{{ .MetadataURL }}"' in first
-
-
-def test_build_charmed_template_data_reports_missing_shipped_base(monkeypatch, tmp_path):
-    """
-    arrange: The configured shipped-base path does not exist.
-    act: Build the charmed template.
-    assert: CharmedTemplateError reports the unavailable packaged template.
-    """
-    monkeypatch.setattr(garm_template, "_BASE_TEMPLATE_PATH", tmp_path / "missing.tmpl")
-
-    with pytest.raises(garm_template.CharmedTemplateError, match="Failed to read shipped base"):
-        garm_template._build_charmed_template_data([])
 
 
 def test_apply_charmed_template_syncs_when_connections_and_charmed_exists():
@@ -172,7 +165,7 @@ def test_apply_charmed_template_syncs_when_connections_and_charmed_exists():
 
     client.get_template.return_value = MagicMock(data=None)
 
-    garm_template.apply_charmed_template(client, [_CONN])
+    garm_template.apply_charmed_template(client, [_CONN], charm_dir=_CHARM_DIR)
 
     client.update_template.assert_called_once()
 
@@ -187,7 +180,7 @@ def test_apply_charmed_template_propagates_garm_api_error_from_list_templates():
     client.list_templates.side_effect = GarmApiError("boom")
 
     with pytest.raises(GarmApiError):
-        garm_template.apply_charmed_template(client, [_CONN])
+        garm_template.apply_charmed_template(client, [_CONN], charm_dir=_CHARM_DIR)
 
 
 def test_build_charmed_template_data_prepends_snippet_after_shebang():
@@ -197,7 +190,7 @@ def test_build_charmed_template_data_prepends_snippet_after_shebang():
     assert: Returned bytes start with the shebang and contain the original body
             plus all tmate environment variables.
     """
-    result = garm_template._build_charmed_template_data([_CONN])
+    result = garm_template._build_charmed_template_data([_CONN], _CHARM_DIR)
 
     decoded = result.decode()
     assert decoded.startswith("#!/bin/bash\n")
@@ -313,7 +306,7 @@ def test_apply_charmed_template_raises_when_charmed_has_no_id():
     with pytest.raises(
         garm_template.CharmedTemplateError, match=garm_template.GARM_CHARMED_TEMPLATE_NAME
     ):
-        garm_template.apply_charmed_template(client, [])
+        garm_template.apply_charmed_template(client, [], charm_dir=_CHARM_DIR)
 
 
 def test_env_snippet_resolves_runner_account_on_the_instance():
@@ -365,7 +358,7 @@ def test_build_charmed_template_data_sets_user_env_without_connections():
     assert: The rendered script resolves and writes the account, so every scale
             set referencing the charmed template gets the entries.
     """
-    decoded = garm_template._build_charmed_template_data([]).decode()
+    decoded = garm_template._build_charmed_template_data([], _CHARM_DIR).decode()
 
     assert decoded.startswith("#!/bin/bash\n")
     assert 'getent passwd "$(id -u runner)"' in decoded
@@ -380,7 +373,7 @@ def test_build_charmed_template_data_user_env_precedes_base_body():
     assert: The env writer lands before the base body, so it runs before the
             base template enables set -e.
     """
-    decoded = garm_template._build_charmed_template_data([]).decode()
+    decoded = garm_template._build_charmed_template_data([], _CHARM_DIR).decode()
 
     assert decoded.index("runner_account=") < decoded.index("set -e")
     assert decoded.index("printf 'USER=") < decoded.index("set -e")
@@ -393,7 +386,7 @@ def test_build_charmed_template_data_writes_user_env_once():
     assert: Exactly one USER assignment is written, and the tmate variables are
             still present alongside it.
     """
-    decoded = garm_template._build_charmed_template_data([_CONN]).decode()
+    decoded = garm_template._build_charmed_template_data([_CONN], _CHARM_DIR).decode()
     written = [line for line in decoded.splitlines() if "USER=" in line]
 
     assert len(written) == 1

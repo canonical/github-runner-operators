@@ -15,7 +15,7 @@ from runner_paths import RUNNER_ENV_PATH, RUNNER_USER, prepend_after_shebang
 logger = logging.getLogger(__name__)
 
 GARM_CHARMED_TEMPLATE_NAME: typing.Final[str] = "github_linux_charmed"
-_BASE_TEMPLATE_PATH = pathlib.Path(__file__).parent / "templates" / "github_linux_userdata.tmpl"
+_BASE_TEMPLATE_PATH = pathlib.Path("src/templates/github_linux_userdata.tmpl")
 
 
 class CharmedTemplateError(Exception):
@@ -25,6 +25,8 @@ class CharmedTemplateError(Exception):
 def apply_charmed_template(
     client: GarmAuthenticatedClient,
     connections: list[SSHDebugInfo],
+    *,
+    charm_dir: pathlib.Path,
 ) -> int:
     """Create or update the charmed runner install template and return its id.
 
@@ -38,12 +40,13 @@ def apply_charmed_template(
     Args:
         client: Authenticated GARM API client.
         connections: Current debug-ssh connections; empty means no tmate snippet.
+        charm_dir: Root directory of the deployed charm.
 
     Returns:
         The id of the charmed template.
 
     Raises:
-        CharmedTemplateError: If any template operation fails or the shipped base is unavailable.
+        CharmedTemplateError: If a managed template cannot be created or updated.
         GarmApiError: If the GARM API call to list templates fails.
     """
     templates = client.list_templates()
@@ -51,7 +54,7 @@ def apply_charmed_template(
     if charmed is not None and charmed.id is None:
         raise CharmedTemplateError(f"Charmed template '{GARM_CHARMED_TEMPLATE_NAME}' has no ID")
 
-    patched_data = _build_charmed_template_data(connections)
+    patched_data = _build_charmed_template_data(connections, charm_dir)
     return _sync_charmed_template(client, charmed, patched_data, len(connections))
 
 
@@ -109,28 +112,19 @@ def build_env_snippet(connections: list[SSHDebugInfo]) -> str:
 
 def _build_charmed_template_data(
     connections: list[SSHDebugInfo],
+    charm_dir: pathlib.Path,
 ) -> bytes:
     """Load the shipped base template and build the patched script bytes.
 
     Args:
         connections: Debug-ssh connections used to build the tmate snippet; may
             be empty.
+        charm_dir: Root directory of the deployed charm.
 
     Returns:
         Patched shell script as bytes.
-
-    Raises:
-        CharmedTemplateError: If the shipped base template cannot be read or is empty.
     """
-    try:
-        base_script = _BASE_TEMPLATE_PATH.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        raise CharmedTemplateError(
-            f"Failed to read shipped base template '{_BASE_TEMPLATE_PATH}'"
-        ) from exc
-    if not base_script:
-        raise CharmedTemplateError(f"Shipped base template '{_BASE_TEMPLATE_PATH}' is empty")
-
+    base_script = (charm_dir / _BASE_TEMPLATE_PATH).read_text(encoding="utf-8")
     snippet = build_env_snippet(connections)
     return prepend_after_shebang(base_script, snippet).encode("utf-8")
 
