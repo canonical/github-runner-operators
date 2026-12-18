@@ -36,6 +36,12 @@ parts:
     # - the endpoint tools metadata URL (PR #949). Without it, GARM finds no runner
     #   binaries for architectures GitHub does not publish, such as s390x and
     #   ppc64le, so it cannot start runners on them.
+    # The charm-shipped github_linux template is also sourced from this revision.
+    # For future GARM bumps, compare its Go template fields and metadata routes
+    # (runner-registration-token/, credentials/runner, systemd/unit-file?runAsUser=)
+    # with charms/garm/src/templates/github_linux_userdata.tmpl, then run the GARM
+    # E2E against the candidate rock and charm template. Upload validates syntax
+    # only; E2E validates rendering and execution.
     # Switch to source-tag once v0.2.2+ is released.
     source-commit: 20102174d70174fa2e6a9be9f363d78df08c9ac5
     source-depth: 1

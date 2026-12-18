@@ -5,6 +5,7 @@
 
 import base64
 import logging
+import pathlib
 import typing
 
 from charm_state import SSHDebugInfo
@@ -13,8 +14,8 @@ from runner_paths import RUNNER_ENV_PATH, RUNNER_USER, prepend_after_shebang
 
 logger = logging.getLogger(__name__)
 
-GARM_BASE_TEMPLATE_NAME: typing.Final[str] = "github_linux"
 GARM_CHARMED_TEMPLATE_NAME: typing.Final[str] = "github_linux_charmed"
+_BASE_TEMPLATE_PATH = pathlib.Path("src/templates/github_linux_userdata.tmpl")
 
 
 class CharmedTemplateError(Exception):
@@ -24,11 +25,13 @@ class CharmedTemplateError(Exception):
 def apply_charmed_template(
     client: GarmAuthenticatedClient,
     connections: list[SSHDebugInfo],
+    *,
+    charm_dir: pathlib.Path,
 ) -> int:
     """Create or update the charmed runner install template and return its id.
 
-    Derives ``github_linux_charmed`` from the built-in ``github_linux`` base by
-    prepending shell snippets, so scalesets can reference it unconditionally.
+    Derives ``github_linux_charmed`` from the charm-shipped ``github_linux`` base
+    by prepending shell snippets, so scalesets can reference it unconditionally.
     The user-env snippet (``USER``/``LOGNAME`` matching the account the runner
     UID resolves to) is always present; the debug-ssh snippet (tmate env vars) is
     added only when connections are present. Scale sets with runner options
@@ -37,12 +40,13 @@ def apply_charmed_template(
     Args:
         client: Authenticated GARM API client.
         connections: Current debug-ssh connections; empty means no tmate snippet.
+        charm_dir: Root directory of the deployed charm.
 
     Returns:
         The id of the charmed template.
 
     Raises:
-        CharmedTemplateError: If any template operation fails or base is missing.
+        CharmedTemplateError: If a managed template cannot be created or updated.
         GarmApiError: If the GARM API call to list templates fails.
     """
     templates = client.list_templates()
@@ -50,13 +54,7 @@ def apply_charmed_template(
     if charmed is not None and charmed.id is None:
         raise CharmedTemplateError(f"Charmed template '{GARM_CHARMED_TEMPLATE_NAME}' has no ID")
 
-    base = next((t for t in templates if t.name == GARM_BASE_TEMPLATE_NAME), None)
-    if base is None:
-        raise CharmedTemplateError(f"Base template '{GARM_BASE_TEMPLATE_NAME}' not found in GARM")
-    if base.id is None:
-        raise CharmedTemplateError(f"Base template '{GARM_BASE_TEMPLATE_NAME}' has no ID")
-
-    patched_data = _build_charmed_template_data(client, base.id, connections)
+    patched_data = _build_charmed_template_data(connections, charm_dir)
     return _sync_charmed_template(client, charmed, patched_data, len(connections))
 
 
@@ -113,34 +111,20 @@ def build_env_snippet(connections: list[SSHDebugInfo]) -> str:
 
 
 def _build_charmed_template_data(
-    client: GarmAuthenticatedClient,
-    base_id: int,
     connections: list[SSHDebugInfo],
+    charm_dir: pathlib.Path,
 ) -> bytes:
-    """Fetch the base template and build the patched script bytes.
+    """Load the shipped base template and build the patched script bytes.
 
     Args:
-        client: Authenticated GARM API client.
-        base_id: ID of the base template to fetch.
         connections: Debug-ssh connections used to build the tmate snippet; may
             be empty.
+        charm_dir: Root directory of the deployed charm.
 
     Returns:
         Patched shell script as bytes.
-
-    Raises:
-        CharmedTemplateError: If the base template data cannot be fetched or is empty.
     """
-    try:
-        base_template = client.get_template(base_id)
-    except GarmApiError as exc:
-        raise CharmedTemplateError("Failed to fetch base template data") from exc
-
-    if base_template.data is None:
-        raise CharmedTemplateError(f"Base template '{GARM_BASE_TEMPLATE_NAME}' has no body")
-
-    # GARM returns the template body as a base64-encoded string.
-    base_script = base64.b64decode(base_template.data).decode("utf-8")
+    base_script = (charm_dir / _BASE_TEMPLATE_PATH).read_text(encoding="utf-8")
     snippet = build_env_snippet(connections)
     return prepend_after_shebang(base_script, snippet).encode("utf-8")
 

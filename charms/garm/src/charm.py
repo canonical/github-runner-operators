@@ -1391,7 +1391,9 @@ class GarmCharm(paas_charm.go.Charm):
                 DEFAULT_GITHUB_ENDPOINT, charm_state.runner_releases_url
             )
             EntityReconciler(auth_client, agent_mode).reconcile(charm_state.desired_entities)
-            template_id = _apply_garm_template(auth_client, charm_state.ssh_debug_connections)
+            template_id = _apply_garm_template(
+                auth_client, charm_state.ssh_debug_connections, charm_dir=self.charm_dir
+            )
             replacing, surviving_scalesets = ScalesetReconciler(auth_client).reconcile(
                 self._build_desired_scalesets(
                     charm_state.configurator_data, template_id, deferred_provider_names

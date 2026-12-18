@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-17
+
+- `garm`: ship the GitHub Linux runner bootstrap with the charm so it can be updated independently of GARM. Existing deployments keep their managed template IDs and runner settings.
+
 ## 2026-12-15
 
 - `planner`: remove the retired `github-runner-planner` charm, planner workload, rock build, Terraform module, and its dedicated CI, tests and documentation.
